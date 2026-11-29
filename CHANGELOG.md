@@ -34,6 +34,17 @@ and the project follows [semantic versioning](https://semver.org/spec/v2.0.0.htm
   another host or another drive is reported as outside the repository
   without being opened.
 
+### Fixed
+
+- `--gate` (and `--since`) on Windows with a non-UTF-8 code page: a
+  repository under a folder with a non-ASCII name no longer passes with
+  `checked 0 files`, and a new file with a non-ASCII name no longer stops
+  the run with a traceback. git's output is read as UTF-8 regardless of the
+  console.
+- A tracked file whose name is not valid UTF-8 no longer stops the run
+  before `index.json` is written; the name is kept as a JSON escape that
+  reads back to the same name.
+
 ## 0.1.4 — 2026-10-25
 
 ### Changed
