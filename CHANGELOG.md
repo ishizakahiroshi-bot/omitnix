@@ -33,6 +33,13 @@ and the project follows [semantic versioning](https://semver.org/spec/v2.0.0.htm
   (`indirect_call_depth`) with the same reason everywhere. An include naming
   another host or another drive is reported as outside the repository
   without being opened.
+- A path that resolves outside the repository (a committed symbolic link
+  or junction), a link to a file the run does not cover (an excluded or
+  untracked file under another name), and a path that is not a regular
+  file (a named pipe, a device) are no longer opened. Each is still
+  counted, by name: `unknown` where an adapter claimed it, `unclaimed`
+  where nothing did, with the reason it was not read. A link to a file the
+  run covers is read as before.
 
 ### Fixed
 

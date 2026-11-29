@@ -9,11 +9,12 @@ is never reported as a check that was made.
 
 from __future__ import annotations
 
+import os
 from pathlib import Path
 
 import pytest
 
-from omitnix.analyze import assemble_report, build_report
+from omitnix.analyze import analyze_file, assemble_report, build_report
 from omitnix.config import Config, load_config, unconfigured_capabilities
 from omitnix.errors import AdapterContractError, CompletenessError, ConfigError
 from omitnix.model import (
@@ -25,6 +26,7 @@ from omitnix.model import (
     TableGaps,
 )
 from omitnix.registry import build_adapter_set
+from omitnix.render import render_json
 
 from .conftest import (
     BAD_ADAPTER_FIXTURES,
@@ -506,3 +508,128 @@ def test_an_extension_still_decides_regardless_of_the_first_line(
 
     assert report.file("tools/run.note").adapter == "note"
     assert report.file("tools/run").adapter == "flow"
+
+
+def _link(link: Path, target: Path) -> None:
+    link.parent.mkdir(parents=True, exist_ok=True)
+    try:
+        link.symlink_to(target)
+    except (OSError, NotImplementedError) as exc:  # pragma: no cover - platform dependent
+        pytest.skip(f"symbolic links cannot be created here: {exc}")
+
+
+def test_a_link_leaving_the_repository_is_not_read(
+    tmp_path: Path, with_test_adapters: None
+) -> None:
+    """A committed link decides nothing about what this run opens.
+
+    The file it points at is outside the repository, so none of its content may reach
+    the index -- not even the one summary line an adapter would have picked out. The file
+    is still counted, by name, as one this run could not read.
+    """
+    repo = tmp_path / "repo"
+    outside = tmp_path / "elsewhere" / "private.flow"
+    outside.parent.mkdir(parents=True)
+    outside.write_text("summary: invented private line\n", encoding="utf-8")
+    write_repo(repo, {"api/orders_list.flow": ORDERS_FLOW})
+    _link(repo / "api" / "notes.flow", outside)
+
+    report = build_report(load_config(repo))
+    record = report.file("api/notes.flow")
+    assert record is not None
+    assert record.status is Status.UNKNOWN
+    assert record.reason == "path resolves outside the repository; not read"
+    assert "invented private line" not in render_json(report)
+    assert report.coverage.holds
+
+
+def test_an_extensionless_link_leaving_the_repository_is_not_even_probed(
+    tmp_path: Path, with_test_adapters: None
+) -> None:
+    """The first-line probe opens the file too, so it is held to the same rule."""
+    repo = tmp_path / "repo"
+    outside = tmp_path / "elsewhere" / "tool"
+    outside.parent.mkdir(parents=True)
+    outside.write_text(
+        "#!/usr/bin/env flowrun\nsummary: invented private line\n", encoding="utf-8"
+    )
+    write_repo(repo, {"LICENSE": "a fictional licence\n"})
+    _link(repo / "tools" / "deploy", outside)
+
+    report = build_report(load_config(repo))
+    record = report.file("tools/deploy")
+    assert record is not None
+    assert record.status is Status.UNCLAIMED
+    assert record.reason == (
+        "path resolves outside the repository; not read; "
+        "no adapter claims '(no extension)'"
+    )
+    assert "invented private line" not in render_json(report)
+    assert report.coverage.holds
+
+
+def test_a_link_to_a_file_the_run_excludes_is_not_read(
+    tmp_path: Path, with_test_adapters: None
+) -> None:
+    """Another name for an excluded file does not bring the file back in."""
+    repo = tmp_path / "repo"
+    write_repo(
+        repo,
+        {
+            "api/orders_list.flow": ORDERS_FLOW,
+            "vendor/library/hidden.flow": "summary: invented excluded line\n",
+        },
+    )
+    _link(repo / "api" / "alias.flow", repo / "vendor" / "library" / "hidden.flow")
+
+    report = build_report(load_config(repo))
+    record = report.file("api/alias.flow")
+    assert record is not None
+    assert record.status is Status.UNKNOWN
+    assert record.reason == "link points to a file this run does not cover; not read"
+    assert "invented excluded line" not in render_json(report)
+
+
+def test_a_link_to_a_file_the_run_covers_is_read_as_before(
+    tmp_path: Path, with_test_adapters: None
+) -> None:
+    repo = tmp_path / "repo"
+    write_repo(repo, {"api/orders_list.flow": ORDERS_FLOW})
+    _link(repo / "api" / "alias.flow", repo / "api" / "orders_list.flow")
+
+    report = build_report(load_config(repo))
+    alias = report.file("api/alias.flow")
+    original = report.file("api/orders_list.flow")
+    assert alias is not None and original is not None
+    assert alias.status is original.status
+    assert alias.fields == original.fields
+
+
+def test_a_path_that_is_not_a_regular_file_is_not_read(
+    tmp_path: Path, with_test_adapters: None
+) -> None:
+    """Checked with stat before any open, so nothing that is not a file gets opened."""
+    config = sample_repo(tmp_path)
+    (tmp_path / "api" / "odd.flow").mkdir()
+    adapter_set = build_adapter_set(config.adapters)
+
+    record = analyze_file("api/odd.flow", adapter_set, config)
+    assert record.status is Status.UNKNOWN
+    assert record.reason == "not a regular file; not read"
+
+
+@pytest.mark.skipif(not hasattr(os, "mkfifo"), reason="named pipes need os.mkfifo")
+def test_a_named_pipe_does_not_stop_the_run(tmp_path: Path, with_test_adapters: None) -> None:
+    """Opening a pipe nobody writes to waits forever; the run must not open it."""
+    config = sample_repo(tmp_path)
+    os.mkfifo(tmp_path / "api" / "pipe.flow")
+    os.mkfifo(tmp_path / "tools-pipe")
+
+    report = build_report(config)
+    claimed = report.file("api/pipe.flow")
+    bare = report.file("tools-pipe")
+    assert claimed is not None and bare is not None
+    assert claimed.status is Status.UNKNOWN
+    assert claimed.reason == "not a regular file; not read"
+    assert bare.status is Status.UNCLAIMED
+    assert (bare.reason or "").startswith("not a regular file; not read")

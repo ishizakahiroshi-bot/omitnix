@@ -19,6 +19,9 @@ not say what to look for.
 
 from __future__ import annotations
 
+import os
+import stat
+from functools import lru_cache
 from pathlib import Path
 
 from . import __version__
@@ -26,6 +29,7 @@ from .adapters.base import Adapter, AnalysisRequest, AnalysisResult
 from .config import Config, unconfigured_capabilities
 from .errors import AdapterContractError, CompletenessError
 from .gitmeta import commit_of, working_tree_is_dirty
+from .globs import matches_any, normalize
 from .model import (
     CAPABILITY_KINDS,
     CAPABILITY_ORDER,
@@ -51,12 +55,65 @@ from .registry import (
     build_adapter_set,
     interpreter_of,
 )
-from .scan import SelectionResult, discover_repository_files, select_files
+from .scan import SelectionResult, discover_repository_files, effective_exclude, select_files
 from .schema import load_schema_tables
 
 TOOL = f"omitnix {__version__}"
 
 __all__ = ["build_report", "assemble_report", "analyze_file"]
+
+
+@lru_cache(maxsize=64)
+def _real_root(root: str) -> str:
+    return os.path.realpath(root)
+
+
+def _refusal(config: Config, rel: str, in_scope: frozenset[str] | None) -> str | None:
+    """Why ``rel`` must not be opened at all, or None when it may be read.
+
+    Asked once, before anything opens the file -- the first-line probe included. A
+    repository being scanned decides what its paths point at, and the scanning user's
+    permissions decide what is readable, so a committed link could otherwise hand this
+    run a file outside the repository (or one the configuration excludes under another
+    name) and have fragments of it written into the index. A path that is not a regular
+    file (a named pipe, a device) could block the read or never reach its end.
+
+    The reasons name no resolved path: what a link points at is not the repository's
+    content, and the same source has to give the same document on every machine.
+    """
+    absolute = config.root / rel
+    root_real = _real_root(str(config.root))
+    try:
+        target = os.path.realpath(absolute)
+    except (OSError, ValueError):
+        return "path could not be resolved; not read"
+    try:
+        inside = Path(target).relative_to(root_real)
+    except ValueError:
+        return "path resolves outside the repository; not read"
+
+    try:
+        mode = os.stat(target).st_mode
+    except (OSError, ValueError):
+        # Nothing to refuse: the read reports why it could not open the file.
+        return None
+    if not stat.S_ISREG(mode):
+        return "not a regular file; not read"
+
+    target_rel = normalize(str(inside))
+    if os.path.normcase(target_rel) != os.path.normcase(rel):
+        # Reached through a link inside the repository. Its content is only this run's
+        # to read when the file it lands on is one this run covers anyway.
+        if in_scope is not None:
+            covered = target_rel in in_scope
+        else:
+            exclude = effective_exclude(config)
+            covered = matches_any(config.include, target_rel) and not matches_any(
+                exclude, target_rel
+            )
+        if not covered:
+            return "link points to a file this run does not cover; not read"
+    return None
 
 
 def _read_text(path: Path) -> tuple[str | None, str | None]:
@@ -133,9 +190,20 @@ def analyze_file(
 ) -> FileRecord:
     """Analyze one file. Never raises for a file it cannot handle -- it reports it."""
     adapter = adapter_set.for_path(rel)
+    # Decided before anything opens the file, the first-line probe included. Only paths
+    # this function would open are asked about: an unclaimed extension is never read.
+    refusal = (
+        _refusal(config, rel, in_scope)
+        if adapter is not None or extension_of(rel) == NO_EXTENSION
+        else None
+    )
     if adapter is None:
         reason = f"no adapter claims '{extension_of(rel)}'"
-        if extension_of(rel) == NO_EXTENSION:
+        if refusal is not None:
+            # The same shape as a probe that could not open the file: nothing was
+            # attempted, so it stays unclaimed, with the reason it was not probed.
+            reason = f"{refusal}; {reason}"
+        elif extension_of(rel) == NO_EXTENSION:
             # No extension to route by. The only thing left that can name an adapter
             # is the interpreter the file asks for on its first line -- a ``.cgi``-style
             # unclaimed extension is settled by configuration instead, and probing its
@@ -164,6 +232,11 @@ def analyze_file(
                 status=Status.UNCLAIMED,
                 reason=reason,
             )
+
+    if refusal is not None:
+        return FileRecord(
+            path=rel, adapter=adapter.name, status=Status.UNKNOWN, reason=refusal
+        )
 
     absolute = config.root / rel
     text, failure = _read_text(absolute)
