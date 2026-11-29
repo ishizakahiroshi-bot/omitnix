@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import json
 from pathlib import Path
 
 import pytest
@@ -33,6 +34,21 @@ def test_write_document_writes_and_replaces(tmp_path: Path) -> None:
     write_document(target, "two\n", root=tmp_path)
     assert target.read_bytes() == b"two\n"
     assert [p.name for p in target.parent.iterdir()] == ["index.json"]
+
+
+def test_write_document_keeps_a_file_name_that_is_not_utf8(tmp_path: Path) -> None:
+    """git hands back a name made of non-UTF-8 bytes as a lone surrogate. It has to reach
+    the document as a JSON escape that reads back to the same name, not stop the run."""
+    name = b"src/caf\xe9.txt".decode("utf-8", errors="surrogateescape")
+    text = json.dumps({"path": name, "summary": "注文"}, ensure_ascii=False)
+    target = tmp_path / "out" / "index.json"
+
+    write_document(target, text, root=tmp_path)
+
+    written = target.read_bytes()
+    assert json.loads(written.decode("utf-8")) == {"path": name, "summary": "注文"}
+    # Ordinary non-ASCII text is still written as UTF-8, not escaped.
+    assert "注文".encode() in written
 
 
 def test_write_document_rejects_a_linked_destination(tmp_path: Path) -> None:

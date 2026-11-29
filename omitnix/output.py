@@ -42,7 +42,13 @@ def write_document(path: Path, text: str, *, root: Path | None = None) -> None:
     try:
         # newline="\n" on purpose: these documents are meant to be committed, and the
         # platform that happened to run the tool must not show up as a whole-file diff.
-        with os.fdopen(fd, "w", encoding="utf-8", newline="\n") as handle:
+        # errors="backslashreplace": a file name git gave back as non-UTF-8 bytes arrives
+        # as a lone surrogate, which only ever sits inside a JSON string here. Written as
+        # a \udcXX escape it is valid JSON that reads back to the same name, instead of an
+        # error that leaves the repository without an index.
+        with os.fdopen(
+            fd, "w", encoding="utf-8", errors="backslashreplace", newline="\n"
+        ) as handle:
             handle.write(text)
         os.replace(temporary, path)
     except BaseException:

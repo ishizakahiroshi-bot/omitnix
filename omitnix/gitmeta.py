@@ -25,13 +25,20 @@ __all__ = [
 
 
 def _git_output(root: Path, *args: str) -> str | None:
-    """Raw stdout of a git command, or None when it could not run or failed."""
+    """Raw stdout of a git command, or None when it could not run or failed.
+
+    Decoded as UTF-8 with ``surrogateescape``, the same way :func:`tracked_files` decodes
+    its paths: git emits path bytes, and the console's code page would turn a non-ASCII
+    folder or file name into a path that does not exist, or fail on it outright.
+    """
     try:
         completed = subprocess.run(
             ["git", *args],
             cwd=root,
             capture_output=True,
             text=True,
+            encoding="utf-8",
+            errors="surrogateescape",
             check=False,
             timeout=15,
         )
@@ -114,6 +121,17 @@ def _parse_status_z(raw: str) -> list[tuple[str, str]]:
     return entries
 
 
+def _holds(top: Path, root: Path) -> bool:
+    """Whether the working tree at ``top`` contains ``root``.
+
+    git was asked from inside ``root``, so its top must be ``root`` or above it. When it
+    is not, the answer was misread, and every path would be dropped as outside the root
+    -- which reads as "nothing is new" rather than "cannot tell".
+    """
+    resolved_root = root.resolve()
+    return resolved_root == top or top in resolved_root.parents
+
+
 def newly_added_files(root: Path) -> frozenset[str] | None:
     """Paths under ``root`` that git reports as newly added, relative to ``root``.
 
@@ -131,7 +149,7 @@ def newly_added_files(root: Path) -> frozenset[str] | None:
     that as "cannot tell" rather than as "nothing is new".
     """
     top = repository_root(root)
-    if top is None:
+    if top is None or not _holds(top, root):
         return None
 
     # The pathspec is a single "." rather than the caller's file list: it keeps the walk
@@ -196,7 +214,7 @@ def added_files_since(root: Path, ref: str) -> frozenset[str] | None:
     "cannot tell" and refuse, never as "nothing was added".
     """
     top = repository_root(root)
-    if top is None:
+    if top is None or not _holds(top, root):
         return None
 
     raw = _git_output(
