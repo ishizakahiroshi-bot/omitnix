@@ -1,7 +1,7 @@
 {
   "schema_version": 1,
   "generated": {
-    "commit": "7ec72e80308b7917ea6f01027e8e74f442796801",
+    "commit": "8e61fd125763c9b02a9496d038f3b6b495bf85ad",
     "dirty": true,
     "tool": "omitnix 0.1.4",
     "partial": false,
@@ -138,8 +138,8 @@
     "discovery_note": ""
   },
   "coverage": {
-    "discovered": 130,
-    "analyzed": 75,
+    "discovered": 131,
+    "analyzed": 76,
     "unresolved": 3,
     "unknown": 0,
     "unclaimed": 52,
@@ -2727,6 +2727,35 @@
           "detail": "the table name is a run-time value: DELETE FROM omitnix_placeholder WHERE id = 1"
         }
       ]
+    },
+    {
+      "path": "tests/test_publish_workflow.py",
+      "adapter": "python",
+      "status": "analyzed",
+      "fields": {
+        "summary": {
+          "state": "value",
+          "value": "The publish workflow uploads to PyPI only from a v* tag whose version matches the tree."
+        },
+        "authentication": {
+          "state": "not_configured"
+        },
+        "authorization": {
+          "state": "not_configured"
+        },
+        "reads": {
+          "state": "none_observed",
+          "value": []
+        },
+        "writes": {
+          "state": "none_observed",
+          "value": []
+        },
+        "screen_to_api": {
+          "state": "out_of_scope"
+        }
+      },
+      "unresolved": []
     },
     {
       "path": "tests/test_reasons.py",
