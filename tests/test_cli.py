@@ -272,6 +272,34 @@ def test_check_fails_when_nothing_was_generated_yet(
     assert "does not exist" in err
 
 
+@pytest.mark.parametrize(
+    "stored",
+    [
+        b"[]",
+        b'"x"',
+        b'{"files": ["api/orders_list.flow"]}',
+        b'{"files": [{}]}',
+        b'{"files": [{"path": 1}]}',
+        b'{"generated": 1}',
+        '{"files": []}'.encode("utf-16"),
+    ],
+    ids=["list", "string", "files-of-strings", "entry-without-path", "path-not-text",
+         "generated-not-a-mapping", "utf-16"],
+)
+def test_check_calls_an_index_of_the_wrong_shape_out_of_date(
+    tmp_path: Path, with_test_adapters: None, stored: bytes
+) -> None:
+    """Valid JSON is not the same as an index. Either way the answer is "regenerate",
+    the exit code that says so, and never a traceback that reads as exit 1 (unknown)."""
+    root = clean_repo(tmp_path)
+    assert run(["--root", str(root)])[0] == EXIT_OK
+    (root / ".omitnix" / "index.json").write_bytes(stored)
+
+    code, _, err = run(["--root", str(root), "--check"])
+    assert code == EXIT_STALE
+    assert "could not be read" in err
+
+
 def test_print_reports_one_file(tmp_path: Path, with_test_adapters: None) -> None:
     root = clean_repo(tmp_path)
     code, out, _ = run(["--root", str(root), "--print", "api/orders_list.flow"])

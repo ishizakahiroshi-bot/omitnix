@@ -21,6 +21,7 @@ __all__ = [
     "to_payload",
     "payload_for_check",
     "render_json",
+    "stored_index_problem",
 ]
 
 
@@ -62,6 +63,28 @@ def payload_for_check(payload: dict[str, Any]) -> dict[str, Any]:
     if "tracked_only" in generated:
         checked["generated"] = {"tracked_only": generated["tracked_only"]}
     return checked
+
+
+def stored_index_problem(stored: Any) -> str | None:
+    """Why a committed ``index.json`` cannot be compared, or None when it can.
+
+    The document is read back from the repository, where anybody who can commit can
+    replace it. Valid JSON of another shape is then a document that cannot be read, the
+    same answer as broken JSON -- not an exception from deep inside the comparison.
+    Only what the comparison touches is checked.
+    """
+    if not isinstance(stored, dict):
+        return f"top level is {type(stored).__name__}, not an object"
+    generated = stored.get("generated")
+    if generated is not None and not isinstance(generated, dict):
+        return "'generated' is not an object"
+    files = stored.get("files", [])
+    if not isinstance(files, list):
+        return "'files' is not a list"
+    for position, entry in enumerate(files, start=1):
+        if not isinstance(entry, dict) or not isinstance(entry.get("path"), str):
+            return f"'files' entry {position} is not an object with a text 'path'"
+    return None
 
 
 def render_json(report: Report) -> str:

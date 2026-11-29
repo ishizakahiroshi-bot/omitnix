@@ -51,6 +51,16 @@ and the project follows [semantic versioning](https://semver.org/spec/v2.0.0.htm
 - A tracked file whose name is not valid UTF-8 no longer stops the run
   before `index.json` is written; the name is kept as a JSON escape that
   reads back to the same name.
+- A `.omitnix.yaml` that is not UTF-8 (for example saved as UTF-16 by a
+  Windows shell) or that has a key YAML reads as a number or a boolean
+  (`1:`, `on:`) is now a configuration error (exit 2) instead of a
+  traceback. In `--workspace` and `--workspace --status`, it is reported
+  for that repository and the others still run.
+- A committed `index.json` that is valid JSON of the wrong shape (`[]`,
+  `{"files": ["a.php"]}`) or is not UTF-8 is now reported as could not be
+  read: `--check` exits 3 and says to regenerate, and `--status` lists the
+  repository as unreadable, instead of a traceback with exit 1. A failure
+  surveying one repository no longer ends `--status` for the rest.
 
 ## 0.1.4 — 2026-10-25
 

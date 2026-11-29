@@ -48,7 +48,7 @@ from .globs import glob_match, normalize
 from .model import Coverage, FileRecord, Report, Status
 from .output import write_document
 from .registry import AdapterSet, build_adapter_set
-from .render import payload_for_check, render_json, to_payload
+from .render import payload_for_check, render_json, stored_index_problem, to_payload
 from .scan import RepoDiscovery, discover_repository_files
 from .schema import load_schema_tables
 
@@ -597,6 +597,14 @@ def run_repository(
             error=str(exc),
             seconds=time.perf_counter() - started,
         )
+    except Exception as exc:  # noqa: BLE001 - one repository must not end the run
+        return RepositoryRun(
+            repo=repo,
+            root=repo_root,
+            ok=False,
+            error=f"{type(exc).__name__}: {exc}",
+            seconds=time.perf_counter() - started,
+        )
 
     common = {
         "repo": repo,
@@ -1007,6 +1015,15 @@ def survey_repository(
             main_worktree=main_tree,
             detail=str(exc),
         )
+    except Exception as exc:  # noqa: BLE001 - one repository must not end the survey
+        return DeploymentStatus(
+            repo=repo,
+            root=repo_root,
+            state="unreadable",
+            pointed_at_by=pointers,
+            main_worktree=main_tree,
+            detail=f"{type(exc).__name__}: {exc}",
+        )
 
     json_path = config.json_path
     if not json_path.is_file():
@@ -1037,6 +1054,16 @@ def survey_repository(
             main_worktree=main_tree,
             detail=str(exc),
         )
+    except Exception as exc:  # noqa: BLE001 - one repository must not end the survey
+        return DeploymentStatus(
+            repo=repo,
+            root=repo_root,
+            state="unreadable",
+            applied=applied,
+            pointed_at_by=pointers,
+            main_worktree=main_tree,
+            detail=f"{type(exc).__name__}: {exc}",
+        )
 
     # The only honest staleness test is the one --check performs: generate afresh and
     # compare. The index records the commit it was generated at, and comparing that to
@@ -1044,7 +1071,12 @@ def survey_repository(
     # so a correctly maintained index always names the previous commit.
     try:
         stored = json.loads(json_path.read_text(encoding="utf-8"))
-    except (OSError, json.JSONDecodeError) as exc:
+    # ValueError covers both broken JSON and a file that is not UTF-8 text.
+    except (OSError, ValueError) as exc:
+        problem: str | None = str(exc)
+    else:
+        problem = stored_index_problem(stored)
+    if problem is not None:
         return DeploymentStatus(
             repo=repo,
             root=repo_root,
@@ -1053,7 +1085,7 @@ def survey_repository(
             pointed_at_by=pointers,
             main_worktree=main_tree,
             coverage=report.coverage,
-            detail=f"{json_path.name} could not be read: {exc}",
+            detail=f"{json_path.name} could not be read: {problem}",
         )
 
     # Before the comparison is allowed to mean anything, ask whether this run was
@@ -1106,11 +1138,21 @@ def survey_workspace(
     for position, repo in enumerate(discovery.repositories, start=1):
         if progress is not None:
             progress(position, total, repo)
-        statuses.append(
-            survey_repository(
+        try:
+            status = survey_repository(
                 repo,
                 root / repo,
                 tracked_only=tracked_only,
             )
-        )
+        except Exception as exc:  # noqa: BLE001 - one repository must not end the survey
+            # Reported, not dropped: the repository is still in the survey, as one whose
+            # state could not be established. Analysis failures in a full run are handled
+            # the same way (see run_repository).
+            status = DeploymentStatus(
+                repo=repo,
+                root=root / repo,
+                state="unreadable",
+                detail=f"{type(exc).__name__}: {exc}",
+            )
+        statuses.append(status)
     return tuple(statuses)

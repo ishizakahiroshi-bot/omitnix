@@ -140,6 +140,22 @@ def _as_str_tuple(value: Any, key: str) -> tuple[str, ...]:
     return tuple(value)
 
 
+def _require_text_keys(mapping: dict[Any, Any], where: str) -> None:
+    """Every key a setting is named by must be text.
+
+    YAML reads ``1:`` as a number and ``on:`` / ``yes:`` as booleans, and neither can be
+    one of the known names -- nor be sorted or listed next to one in the message that
+    says so.
+    """
+    odd = [key for key in mapping if not isinstance(key, str)]
+    if odd:
+        shown = ", ".join(sorted(repr(key) for key in odd))
+        raise ConfigError(
+            f"{where}: every key must be text; found {shown}. "
+            "Quote the key if it was meant as a name"
+        )
+
+
 def _parse_gate_exemptions(raw: Any, config_path: Path) -> tuple[GateExemption, ...]:
     if raw is None:
         return ()
@@ -152,6 +168,7 @@ def _parse_gate_exemptions(raw: Any, config_path: Path) -> tuple[GateExemption, 
         where = f"{config_path}: gate_exemptions[{position}]"
         if not isinstance(entry, dict):
             raise ConfigError(f"{where} must be a mapping with 'paths', 'skip' and 'reason'")
+        _require_text_keys(entry, where)
         unknown = sorted(set(entry) - _EXEMPTION_KEYS)
         if unknown:
             raise ConfigError(
@@ -216,8 +233,18 @@ def load_config(root: Path, config_path: Path | None = None) -> Config:
     if config_path is None:
         return Config(root=root)
 
+    # The file belongs to the repository being scanned, so anything reading it can fail
+    # with is a configuration error -- never an exception that ends a workspace run.
     try:
-        raw = yaml.safe_load(config_path.read_text(encoding="utf-8"))
+        text = config_path.read_text(encoding="utf-8")
+    except UnicodeDecodeError as exc:
+        raise ConfigError(f"{config_path}: not valid UTF-8 text: {exc.reason}") from exc
+    except OSError as exc:
+        raise ConfigError(
+            f"{config_path}: could not be read: {exc.strerror or exc}"
+        ) from exc
+    try:
+        raw = yaml.safe_load(text)
     except yaml.YAMLError as exc:
         raise ConfigError(f"{config_path}: invalid YAML: {exc}") from exc
     if raw is None:
@@ -225,6 +252,7 @@ def load_config(root: Path, config_path: Path | None = None) -> Config:
     if not isinstance(raw, dict):
         raise ConfigError(f"{config_path}: top level must be a mapping")
 
+    _require_text_keys(raw, f"{config_path}")
     unknown = sorted(set(raw) - _KNOWN_KEYS)
     if unknown:
         known = ", ".join(sorted(_KNOWN_KEYS))

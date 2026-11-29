@@ -45,7 +45,7 @@ from .globs import normalize
 from .model import Status
 from .output import write_document
 from .registry import build_adapter_set
-from .render import payload_for_check, render_json, to_payload
+from .render import payload_for_check, render_json, stored_index_problem, to_payload
 from .scan import discover_files
 from .schema import load_schema_tables
 from .workspace import (
@@ -589,12 +589,19 @@ def _run_check(report, config, out, err) -> int:
     else:
         try:
             stored = json.loads(json_path.read_text(encoding="utf-8"))
-        except (OSError, json.JSONDecodeError) as exc:
+        # ValueError covers both broken JSON and a file that is not UTF-8 text.
+        except (OSError, ValueError) as exc:
             differences.append(f"{json_path} could not be read: {exc}")
         else:
-            stored_payload = payload_for_check(stored)
-            if stored_payload != fresh_payload:
-                differences.extend(_describe_json_difference(stored_payload, fresh_payload))
+            problem = stored_index_problem(stored)
+            if problem is not None:
+                differences.append(f"{json_path} could not be read: {problem}")
+            else:
+                stored_payload = payload_for_check(stored)
+                if stored_payload != fresh_payload:
+                    differences.extend(
+                        _describe_json_difference(stored_payload, fresh_payload)
+                    )
 
     if differences:
         print("omitnix: generated document is out of date", file=err)
