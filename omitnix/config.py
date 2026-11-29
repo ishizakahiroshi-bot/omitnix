@@ -255,6 +255,15 @@ def load_config(root: Path, config_path: Path | None = None) -> Config:
     schema_snapshot = raw.get("schema_snapshot")
     if schema_snapshot is not None and not isinstance(schema_snapshot, str):
         raise ConfigError(f"{config_path}: 'schema_snapshot' must be a string path")
+    # This file belongs to the repository being scanned, not to the person scanning it.
+    # Opening a network path it names would connect to a host that repository chose --
+    # on Windows, offering the scanning user's credentials -- before anything could be
+    # checked, so a path that names another host is refused here.
+    if schema_snapshot is not None and schema_snapshot.replace("\\", "/").startswith("//"):
+        raise ConfigError(
+            f"{config_path}: 'schema_snapshot' must be a path on this machine, "
+            "not a network path"
+        )
 
     output_dir = raw.get("output_dir", DEFAULT_OUTPUT_DIR)
     if not isinstance(output_dir, str) or not output_dir:

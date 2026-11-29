@@ -21,6 +21,8 @@ The PHP syntax lives in ``omitnix/queries/php.scm``, not here.
 
 from __future__ import annotations
 
+import functools
+import os
 import re
 from collections.abc import Callable, Iterable
 from dataclasses import dataclass, field
@@ -303,6 +305,34 @@ def _repository_root(request: AnalysisRequest) -> Path:
     return root
 
 
+def _spelled_relative(candidate: Path, root: Path) -> str | None:
+    """``candidate`` relative to ``root`` as written, with ``..`` folded, without the disk."""
+    try:
+        return (
+            Path(os.path.normpath(candidate)).relative_to(os.path.normpath(root)).as_posix()
+        )
+    except ValueError:
+        return None
+
+
+@functools.lru_cache(maxsize=4)
+def _folded(in_scope: frozenset[str]) -> frozenset[str]:
+    # One scan set serves every file of a run, so it is folded once rather than per include.
+    return frozenset(entry.casefold() for entry in in_scope)
+
+
+def _differs_only_in_case(spelled: str, in_scope: frozenset[str]) -> bool:
+    """Whether ``spelled`` is not in the scan but a path differing only in case is."""
+    return spelled not in in_scope and spelled.casefold() in _folded(in_scope)
+
+
+def _case_mismatch(spelled: str) -> str:
+    return (
+        "the required path differs from the file in the repository only in letter case, "
+        f"so it was not followed: {spelled}"
+    )
+
+
 def _include_target(
     node: Any, unit: _Unit, root: Path, in_scope: frozenset[str] | None
 ) -> tuple[Path | None, str]:
@@ -335,6 +365,19 @@ def _include_target(
     candidate = Path(literal)
     if not candidate.is_absolute():
         candidate = directory / candidate
+    # Compared before resolve(): on Windows, resolving a network path already connects to
+    # that host and offers the user's credentials. Another host or another drive cannot be
+    # inside the repository, and saying so needs neither the disk nor the network.
+    if candidate.drive.casefold() != root.drive.casefold():
+        return None, f"the required file is outside the repository: {_preview(text_of(node))}"
+
+    # Also decided before resolve(): a case-insensitive disk finds a path whose letter case
+    # differs from the file's, a case-sensitive one does not. Following it on one machine
+    # and refusing it on another would put the machine into the index.
+    spelled = _spelled_relative(candidate, root)
+    if spelled is not None and in_scope is not None and _differs_only_in_case(spelled, in_scope):
+        return None, _case_mismatch(spelled)
+
     try:
         resolved = candidate.resolve()
     except OSError:
@@ -344,6 +387,16 @@ def _include_target(
         relative = resolved.relative_to(root.resolve()).as_posix()
     except ValueError:
         return None, f"the required file is outside the repository: {_preview(text_of(node))}"
+
+    if (
+        in_scope is None
+        and spelled is not None
+        and spelled != relative
+        and spelled.casefold() == relative.casefold()
+    ):
+        # No scan set to compare with; the disk corrected the letter case, which only a
+        # case-insensitive one does.
+        return None, _case_mismatch(spelled)
 
     if in_scope is not None and relative not in in_scope:
         return None, (

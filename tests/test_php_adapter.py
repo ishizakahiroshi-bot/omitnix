@@ -7,6 +7,7 @@ fictional schema the rest of this repository already uses.
 
 from __future__ import annotations
 
+import os
 import re
 import shutil
 from pathlib import Path
@@ -277,6 +278,107 @@ def test_a_reason_never_carries_the_absolute_path_of_the_checkout() -> None:
     detail = " ".join(item.detail for item in result.unresolved)
     assert PHP_FIXTURES.as_posix() not in detail
     assert "..." not in detail
+
+
+def _checkout(root: Path, files: dict[str, str]) -> Path:
+    for rel, text in files.items():
+        path = root / rel
+        path.parent.mkdir(parents=True, exist_ok=True)
+        path.write_text(text, encoding="utf-8")
+    return root
+
+
+SHARED_QUERIES = """<?php
+/**
+ * Shared queries for the orders screens.
+ */
+function fetch_orders($db)
+{
+    return $db->query('SELECT id FROM orders');
+}
+"""
+
+
+def _endpoint(target: str) -> str:
+    return (
+        "<?php\n/**\n * List orders.\n */\n"
+        f"require_once __DIR__ . '/{target}';\n"
+        "$rows = fetch_orders($db);\n"
+    )
+
+
+def test_an_include_spelled_with_other_letter_case_is_not_followed_on_any_machine(
+    tmp_path: Path,
+) -> None:
+    """A case-insensitive disk finds ``LIB/DB.PHP`` as ``lib/db.php``; a case-sensitive one
+    does not. Following it on one and refusing it on the other would make the index a
+    function of the machine. It is refused everywhere, with the same reason."""
+    root = _checkout(
+        tmp_path / "checkout",
+        {"index.php": _endpoint("LIB/DB.PHP"), "lib/db.php": SHARED_QUERIES},
+    )
+    scope = frozenset({"index.php", "lib/db.php"})
+
+    result = analyze("index.php", in_scope=scope, root=root)
+
+    assert values(result, Capability.READS) == []
+    details = [item.detail for item in result.unresolved if item.code == INDIRECT_CALL_DEPTH]
+    assert details == [
+        "the required path differs from the file in the repository only in letter case, "
+        "so it was not followed: LIB/DB.PHP"
+    ]
+
+
+def test_an_include_spelled_like_the_repository_is_still_followed(tmp_path: Path) -> None:
+    root = _checkout(
+        tmp_path / "checkout",
+        {"index.php": _endpoint("lib/db.php"), "lib/db.php": SHARED_QUERIES},
+    )
+    scope = frozenset({"index.php", "lib/db.php"})
+
+    result = analyze("index.php", in_scope=scope, root=root)
+
+    assert values(result, Capability.READS) == ["orders"]
+
+
+@pytest.mark.skipif(os.name != "nt", reason="only Windows reads // as another host")
+def test_an_include_on_another_host_or_drive_is_refused_before_anything_is_opened(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """Resolving a network path on Windows connects to that host and offers the user's
+    credentials, so the drive is compared first and nothing outside it is touched."""
+    root = tmp_path / "checkout"
+    other_drive = "Q:" if root.drive.upper() != "Q:" else "R:"
+    _checkout(
+        root,
+        {
+            "index.php": (
+                "<?php\n/**\n * List orders.\n */\n"
+                "require '//files.example.invalid/share/x.php';\n"
+                f"require '{other_drive}/elsewhere/y.php';\n"
+            )
+        },
+    )
+
+    touched: list[str] = []
+    real_resolve = Path.resolve
+
+    def resolve(self: Path, strict: bool = False) -> Path:
+        touched.append(str(self))
+        if str(self).startswith("\\\\") or self.drive.upper() == other_drive:
+            raise OSError("this test does not open anything off the checkout's drive")
+        return real_resolve(self, strict)
+
+    monkeypatch.setattr(Path, "resolve", resolve)
+
+    result = analyze("index.php", in_scope=frozenset({"index.php"}), root=root)
+
+    assert [path for path in touched if path.startswith("\\\\")] == []
+    assert [path for path in touched if path.upper().startswith(other_drive)] == []
+    details = [item.detail for item in result.unresolved if item.code == INDIRECT_CALL_DEPTH]
+    assert len(details) == 2
+    outside = "the required file is outside the repository"
+    assert all(detail.startswith(outside) for detail in details)
 
 
 # --- what could not be read -------------------------------------------------------

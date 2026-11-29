@@ -28,6 +28,30 @@ def test_output_dir_must_stay_inside_the_repository(tmp_path: Path, value: str) 
         load_config(tmp_path)
 
 
+@pytest.mark.parametrize(
+    "value",
+    [
+        "//files.example.invalid/share/schema.json",
+        r"\\files.example.invalid\share\schema.json",
+        r"\\?\UNC\files.example.invalid\share\schema.json",
+        "//?/UNC/files.example.invalid/share/schema.json",
+    ],
+)
+def test_schema_snapshot_may_not_name_a_network_path(tmp_path: Path, value: str) -> None:
+    """The setting comes from the scanned repository. A network path in it would make the
+    person running the scan open a connection to wherever that repository says -- on
+    Windows, with their credentials -- so it is refused before anything is opened."""
+    write_repo(tmp_path, {".omitnix.yaml": f"schema_snapshot: '{value}'\n"})
+    with pytest.raises(ConfigError, match="schema_snapshot"):
+        load_config(tmp_path)
+
+
+@pytest.mark.parametrize("value", ["schema.json", "../schemas/schema.json", "db/schema.json"])
+def test_schema_snapshot_on_this_machine_is_still_accepted(tmp_path: Path, value: str) -> None:
+    write_repo(tmp_path, {".omitnix.yaml": f"schema_snapshot: '{value}'\n"})
+    assert load_config(tmp_path).schema_snapshot == value
+
+
 def test_write_document_writes_and_replaces(tmp_path: Path) -> None:
     target = tmp_path / "out" / "index.json"
     write_document(target, "one\n", root=tmp_path)

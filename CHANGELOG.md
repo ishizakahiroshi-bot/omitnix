@@ -20,6 +20,19 @@ and the project follows [semantic versioning](https://semver.org/spec/v2.0.0.htm
   reaches new executable scripts it used to pass over, and may refuse or
   record as `unknown` a shebang file it never claimed before. Regenerating
   is one `omitnix` run.
+- `schema_snapshot` in `.omitnix.yaml` may no longer name a network path
+  (`//host/share/...` or `\\host\share\...`). The setting comes from the
+  repository being scanned, and opening such a path connects to that host
+  before anything can be checked. A path on the local machine, relative or
+  not, is read as before.
+- A PHP `require` / `include` whose path differs from the repository's file
+  only in letter case (`LIB/DB.PHP` for `lib/db.php`) is no longer followed
+  on any machine. It used to be followed on a case-insensitive disk and
+  refused on a case-sensitive one, so the same repository produced a
+  different `index.json` on Windows and Linux. It is now `unresolved`
+  (`indirect_call_depth`) with the same reason everywhere. An include naming
+  another host or another drive is reported as outside the repository
+  without being opened.
 
 ## 0.1.4 — 2026-10-25
 
