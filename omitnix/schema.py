@@ -21,7 +21,9 @@ def load_schema_tables(path: Path) -> frozenset[str]:
         raise ConfigError(f"schema_snapshot not found: {path}")
     try:
         payload = json.loads(path.read_text(encoding="utf-8"))
-    except (OSError, json.JSONDecodeError) as exc:
+    # ValueError covers broken JSON and a file that is not UTF-8 text; RecursionError is
+    # JSON nested deeper than the reader can follow.
+    except (OSError, ValueError, RecursionError) as exc:
         raise ConfigError(f"schema_snapshot could not be read as JSON: {path}: {exc}") from exc
 
     tables = payload.get("tables") if isinstance(payload, dict) else None

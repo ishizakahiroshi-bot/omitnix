@@ -282,9 +282,10 @@ def test_check_fails_when_nothing_was_generated_yet(
         b'{"files": [{"path": 1}]}',
         b'{"generated": 1}',
         '{"files": []}'.encode("utf-16"),
+        b"[" * 100_000 + b"]" * 100_000,
     ],
     ids=["list", "string", "files-of-strings", "entry-without-path", "path-not-text",
-         "generated-not-a-mapping", "utf-16"],
+         "generated-not-a-mapping", "utf-16", "nested-too-deep"],
 )
 def test_check_calls_an_index_of_the_wrong_shape_out_of_date(
     tmp_path: Path, with_test_adapters: None, stored: bytes

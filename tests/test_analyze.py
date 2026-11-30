@@ -420,6 +420,32 @@ def test_missing_schema_snapshot_is_an_error(tmp_path: Path, with_test_adapters:
         build_report(load_config(tmp_path))
 
 
+@pytest.mark.parametrize(
+    "stored",
+    [
+        '{"tables": [{"name": "orders"}]}'.encode("utf-16"),
+        b"[" * 100_000 + b"]" * 100_000,
+    ],
+    ids=["utf-16", "nested-too-deep"],
+)
+def test_an_unreadable_schema_snapshot_is_a_config_error(
+    tmp_path: Path, with_test_adapters: None, stored: bytes
+) -> None:
+    """A snapshot a Windows shell saved as UTF-16, or one nested past what the JSON
+    reader can follow, is the repository's mistake to fix: a ConfigError that names it,
+    not a traceback."""
+    write_repo(
+        tmp_path,
+        {
+            ".omitnix.yaml": CONFIG_YAML + "schema_snapshot: schema.json\n",
+            "api/orders_list.flow": ORDERS_FLOW,
+        },
+    )
+    (tmp_path / "schema.json").write_bytes(stored)
+    with pytest.raises(ConfigError, match="schema_snapshot could not be read"):
+        build_report(load_config(tmp_path))
+
+
 def test_partial_run_covers_only_the_given_files(tmp_path: Path, with_test_adapters: None) -> None:
     config = sample_repo(tmp_path)
     report = build_report(config, files=["api/orders_list.flow", "vendor/library/ignored.flow"])

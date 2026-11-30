@@ -1095,8 +1095,9 @@ def survey_repository(
     # so a correctly maintained index always names the previous commit.
     try:
         stored = json.loads(json_path.read_text(encoding="utf-8"))
-    # ValueError covers both broken JSON and a file that is not UTF-8 text.
-    except (OSError, ValueError) as exc:
+    # ValueError covers both broken JSON and a file that is not UTF-8 text;
+    # RecursionError is JSON nested deeper than the reader can follow.
+    except (OSError, ValueError, RecursionError) as exc:
         problem: str | None = str(exc)
     else:
         problem = stored_index_problem(stored)

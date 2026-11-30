@@ -56,16 +56,19 @@ and the project follows [semantic versioning](https://semver.org/spec/v2.0.0.htm
   (`1:`, `on:`) is now a configuration error (exit 2) instead of a
   traceback. In `--workspace` and `--workspace --status`, it is reported
   for that repository and the others still run.
+- A `schema_snapshot` that is not UTF-8 or is nested deeper than the JSON
+  reader can follow is now a configuration error naming the file, instead
+  of a traceback.
 - A committed `index.json` that is valid JSON of the wrong shape (`[]`,
-  `{"files": ["a.php"]}`) or is not UTF-8 is now reported as could not be
+  `{"files": ["a.php"]}`), is nested deeper than the JSON reader can
+  follow, or is not UTF-8 is now reported as could not be
   read: `--check` exits 3 and says to regenerate, and `--status` lists the
   repository as unreadable, instead of a traceback with exit 1. A failure
   surveying one repository no longer ends `--status` for the rest.
 - Reading a file no longer takes time that grows with the square of its
-  size. A string holding `%` followed by a long run of zeros, a comment line
-  ending in a long run of asterisks, and a file made of many short strings
-  each held up a run or a `--gate` for minutes; they are now read in time
-  proportional to their length, with the same results.
+  size. Some strings and comments could hold up a run or a `--gate` for
+  minutes; they are now read in time proportional to their length, with the
+  same results.
 - A PHP statement sqlglot can only read as an opaque command
   (`REPLACE INTO ...`) is now `unresolved` with `sql_unsupported`, as it
   already was in the other adapters, instead of leaving the file `analyzed`

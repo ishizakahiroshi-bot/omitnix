@@ -93,8 +93,10 @@ def test_a_corrupt_index_is_unreadable_rather_than_current(tmp_path: Path) -> No
         b'{"files": ["a.flow"]}',
         b'{"files": [{}]}',
         '{"files": []}'.encode("utf-16"),
+        b"[" * 100_000 + b"]" * 100_000,
     ],
-    ids=["list", "string", "files-of-strings", "entry-without-path", "utf-16"],
+    ids=["list", "string", "files-of-strings", "entry-without-path", "utf-16",
+         "nested-too-deep"],
 )
 def test_an_index_of_the_wrong_shape_is_unreadable(
     tmp_path: Path, with_test_adapters: None, stored: bytes

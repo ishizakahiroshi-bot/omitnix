@@ -589,8 +589,9 @@ def _run_check(report, config, out, err) -> int:
     else:
         try:
             stored = json.loads(json_path.read_text(encoding="utf-8"))
-        # ValueError covers both broken JSON and a file that is not UTF-8 text.
-        except (OSError, ValueError) as exc:
+        # ValueError covers both broken JSON and a file that is not UTF-8 text;
+        # RecursionError is JSON nested deeper than the reader can follow.
+        except (OSError, ValueError, RecursionError) as exc:
             differences.append(f"{json_path} could not be read: {exc}")
         else:
             problem = stored_index_problem(stored)
