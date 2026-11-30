@@ -128,6 +128,12 @@ def test_bad_adapter_fixture_is_discoverable() -> None:
         (b"#!/usr/bin/env --chdir /srv node\n", "node"),
         (b"#!/usr/bin/env -P /opt/bin python3\n", "python"),
         (b"#!/usr/bin/env -iu HOME php\n", "php"),
+        # GNU env's -a/--argv0 and BSD env's -L/-U also take the next word.
+        (b"#!/usr/bin/env -a name php\n", "php"),
+        (b"#!/usr/bin/env --argv0 name php\n", "php"),
+        (b"#!/usr/bin/env --argv0=name php\n", "php"),
+        (b"#!/usr/bin/env -L someone php\n", "php"),
+        (b"#!/usr/bin/env -U someone php\n", "php"),
         (b"#!/usr/bin/env -S -u HOME php -d x=1\n", "php"),
         # A first line longer than the probe: the name may be cut, so none is guessed.
         (b"#!/usr/bin/env A=" + b"x" * 300 + b" php\n", None),

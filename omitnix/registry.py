@@ -133,12 +133,13 @@ def _extension_of(path: str) -> str:
 SHEBANG_PROBE_BYTES = 256
 
 #: env options whose value is the next word: ``env -u NAME``, ``env -C DIR``,
-#: ``env -P PATH``. Short options may be grouped (``-iu NAME``) or carry their value
-#: attached (``-uHOME``); a long option may carry it after ``=``. ``-S`` is not here: its
-#: value is the rest of the line, split into words, and the first of those that is not an
-#: option or an assignment is still the program.
-_ENV_SHORT_WITH_VALUE = frozenset("uCP")
-_ENV_LONG_WITH_VALUE = frozenset({"--unset", "--chdir"})
+#: ``env -P PATH``, GNU env's ``-a NAME``, and BSD env's ``-L USER`` / ``-U USER``.
+#: Short options may be grouped (``-iu NAME``) or carry their value attached
+#: (``-uHOME``); a long option may carry it after ``=``. ``-S`` is not here: its value is
+#: the rest of the line, split into words, and the first of those that is not an option
+#: or an assignment is still the program.
+_ENV_SHORT_WITH_VALUE = frozenset("uCPaLU")
+_ENV_LONG_WITH_VALUE = frozenset({"--unset", "--chdir", "--argv0"})
 
 
 def first_line_is_cut(head: bytes) -> bool:
