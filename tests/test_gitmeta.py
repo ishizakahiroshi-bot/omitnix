@@ -199,6 +199,120 @@ def test_the_scanned_repository_still_answers_with_the_commands_switched_off(
     assert gitmeta.tracked_files(root) == ("base.txt",)
 
 
+def _repository_with_a_submodule(tmp_path: Path) -> tuple[Path, Path]:
+    """A repository whose submodule ``sub`` uses a filter named ``probe``."""
+    origin = repository(tmp_path / "sub-origin")
+    (origin / ".gitattributes").write_text("*.txt filter=probe\n", encoding="utf-8")
+    git(origin, "add", "-A")
+    git(origin, "commit", "-q", "-m", "attributes")
+    parent = repository(tmp_path / "parent")
+    git(
+        parent,
+        "-c",
+        "protocol.file.allow=always",
+        "submodule",
+        "add",
+        "-q",
+        origin.as_posix(),
+        "sub",
+    )
+    git(parent, "commit", "-q", "-m", "submodule")
+    return parent, parent / "sub"
+
+
+def test_a_clean_filter_in_a_submodule_of_the_scanned_repository_does_not_run(
+    tmp_path: Path,
+) -> None:
+    """A submodule's own configuration (``.git/modules/<name>/config``, which an unpacked
+    archive carries as well) is read by the git that looks inside the submodule, not by
+    the one omitnix starts, so its filter names are not among those switched off."""
+    parent, sub = _repository_with_a_submodule(tmp_path)
+    marker = tmp_path / "submodule-filter-ran"
+    git(sub, "config", "filter.probe.clean", f"{_marker_command(marker)}; cat")
+    git(sub, "config", "filter.probe.required", "true")
+    _touch_without_changing(sub / "base.txt")
+
+    _ask_everything(parent)
+
+    assert not marker.exists()
+    assert gitmeta.working_tree_is_dirty(parent) is False
+    assert gitmeta.newly_added_files(parent) == frozenset()
+
+
+def test_a_submodule_moved_to_another_commit_still_makes_the_tree_dirty(
+    tmp_path: Path,
+) -> None:
+    parent, sub = _repository_with_a_submodule(tmp_path)
+    git(sub, "config", "user.email", "tests@example.invalid")
+    git(sub, "config", "user.name", "omitnix tests")
+    git(sub, "config", "commit.gpgsign", "false")
+    git(sub, "commit", "-q", "--allow-empty", "-m", "moved")
+
+    assert gitmeta.working_tree_is_dirty(parent) is True
+
+
+def _partial_clone_missing_the_older_tree(tmp_path: Path, marker: Path) -> Path:
+    """A repository that says it is a partial clone and lacks the tree of ``HEAD~1``.
+
+    Asking git about that tree makes it fetch the object from the promisor remote, which
+    runs the transport the configuration names -- here ``core.sshCommand``.
+    """
+    root = repository(tmp_path / "repo")
+    (root / "added.txt").write_text("added\n", encoding="utf-8")
+    git(root, "add", "-A")
+    git(root, "commit", "-q", "-m", "second")
+    tree = subprocess.run(
+        ["git", "rev-parse", "HEAD~1^{tree}"],
+        cwd=root,
+        check=True,
+        capture_output=True,
+        text=True,
+    ).stdout.strip()
+    loose = root / ".git" / "objects" / tree[:2] / tree[2:]
+    loose.chmod(0o644)
+    loose.unlink()
+    git(root, "config", "core.repositoryformatversion", "1")
+    git(root, "config", "extensions.partialClone", "origin")
+    git(root, "config", "remote.origin.url", "ssh://example.invalid/x.git")
+    git(root, "config", "remote.origin.promisor", "true")
+    git(root, "config", "core.sshCommand", f"{_marker_command(marker)}; false")
+    return root
+
+
+def test_a_partial_clone_does_not_fetch_a_missing_object(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    for variable in ("GIT_SSH_COMMAND", "GIT_SSH", "GIT_NO_LAZY_FETCH"):
+        monkeypatch.delenv(variable, raising=False)
+    marker = tmp_path / "ssh-ran"
+    root = _partial_clone_missing_the_older_tree(tmp_path, marker)
+
+    _ask_everything(root)
+    since = gitmeta.added_files_since(root, "HEAD~1")
+
+    assert not marker.exists()
+    # The missing tree is not fetched, so git cannot answer -- which is "cannot tell".
+    assert since is None
+
+
+def test_a_partial_clone_is_not_asked_when_git_cannot_switch_fetching_off(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """A git older than the switch would fetch, so a partial clone gets no question."""
+    for variable in ("GIT_SSH_COMMAND", "GIT_SSH", "GIT_NO_LAZY_FETCH"):
+        monkeypatch.delenv(variable, raising=False)
+    monkeypatch.setattr(gitmeta, "_git_turns_lazy_fetch_off", lambda: False)
+    marker = tmp_path / "ssh-ran"
+    root = _partial_clone_missing_the_older_tree(tmp_path, marker)
+
+    assert gitmeta.added_files_since(root, "HEAD~1") is None
+    assert gitmeta.commit_of(root) is None
+    assert not marker.exists()
+
+    plain = repository(tmp_path / "plain")
+    assert gitmeta.commit_of(plain)
+
+
 # -- Whether the working tree is dirty, when git cannot say ----------------------------
 
 

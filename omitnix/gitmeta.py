@@ -11,6 +11,9 @@ second one instead of an empty set that would let a gate pass by accident.
 
 from __future__ import annotations
 
+import functools
+import os
+import re
 import subprocess
 from pathlib import Path
 
@@ -36,12 +39,36 @@ __all__ = [
 #: what runs the ``post-index-change`` hook. ``core.hooksPath`` points at a directory that
 #: cannot exist, so no other hook is found either. Content filters are switched off per
 #: name by :func:`_filter_overrides`, because their names come from the configuration.
+#:
+#: A partial clone fetches a missing object from its promisor remote on demand, and that
+#: fetch runs whatever transport the configuration names (``core.sshCommand``, a remote
+#: helper). :data:`_NO_LAZY_FETCH` in the environment stops the fetch; a git too old to
+#: honour it is not asked about a partial clone at all (:func:`_filter_overrides`).
 _SAFE_OPTIONS: tuple[str, ...] = (
     "--no-optional-locks",
     "-c", "core.fsmonitor=false",
     "-c", "core.hooksPath=/dev/null/omitnix-runs-no-hooks",
     "-c", "log.showSignature=false",
 )
+
+#: Environment that keeps git from fetching missing objects of a partial clone. It is the
+#: same switch as ``--no-lazy-fetch``, but a git that predates it ignores a variable where
+#: it would refuse an unknown option -- and refuse every question with it.
+_NO_LAZY_FETCH = {"GIT_NO_LAZY_FETCH": "1"}
+
+#: The first git release that honours :data:`_NO_LAZY_FETCH`.
+_NO_LAZY_FETCH_SINCE = (2, 44)
+
+#: ``git status`` arguments that keep it out of the working trees of submodules.
+#:
+#: Looking inside a submodule is done by another git, started in the submodule, which reads
+#: the submodule's own configuration (``.git/modules/<name>/config``, carried by an unpacked
+#: archive like any other). The content filters named there are not among the ones
+#: :func:`_filter_overrides` switches off. With this, a submodule counts as changed only
+#: when it is checked out at another commit than the one recorded, which is read from its
+#: refs without starting anything; edits inside a submodule's own working tree are not
+#: looked at.
+_STAY_OUT_OF_SUBMODULES = ("--ignore-submodules=dirty",)
 
 #: The configuration keys of a content filter that name a command.
 _FILTER_COMMANDS = ("clean", "smudge", "process")
@@ -58,10 +85,36 @@ def _run(root: Path, args: tuple[str, ...], *, timeout: int, text: bool):  # typ
             text=text,
             check=False,
             timeout=timeout,
+            env={**os.environ, **_NO_LAZY_FETCH},
             **options,
         )
     except (OSError, subprocess.SubprocessError):
         return None
+
+
+@functools.lru_cache(maxsize=1)
+def _git_turns_lazy_fetch_off() -> bool:
+    """Whether the installed git honours :data:`_NO_LAZY_FETCH`.
+
+    False when the version cannot be read, so that an unknown git is treated as one that
+    would fetch.
+    """
+    try:
+        completed = subprocess.run(
+            ["git", "--version"],
+            capture_output=True,
+            text=True,
+            encoding="utf-8",
+            errors="replace",
+            check=False,
+            timeout=15,
+        )
+    except (OSError, subprocess.SubprocessError):
+        return False
+    match = re.search(r"(\d+)\.(\d+)", completed.stdout or "")
+    if completed.returncode != 0 or match is None:
+        return False
+    return (int(match.group(1)), int(match.group(2))) >= _NO_LAZY_FETCH_SINCE
 
 
 def _filter_overrides(root: Path) -> tuple[str, ...] | None:
@@ -74,11 +127,19 @@ def _filter_overrides(root: Path) -> tuple[str, ...] | None:
 
     ``None`` when the configuration could not be read, or names a filter that cannot be
     overridden on the command line (a name holding ``=``). The caller then runs nothing,
-    because a command that could not be switched off is a command that might run.
+    because a command that could not be switched off is a command that might run. The
+    same holds for a partial clone (``extensions.partialClone``, ``remote.<name>.promisor``)
+    when the installed git cannot be told not to fetch its missing objects.
     """
     completed = _run(
         root,
-        ("config", "--null", "--name-only", "--get-regexp", r"^filter\."),
+        (
+            "config",
+            "--null",
+            "--name-only",
+            "--get-regexp",
+            r"^(filter\.|extensions\.partialclone$|remote\..*\.promisor$)",
+        ),
         timeout=15,
         text=True,
     )
@@ -90,16 +151,23 @@ def _filter_overrides(root: Path) -> tuple[str, ...] | None:
         return None
 
     names: set[str] = set()
+    partial_clone = False
     for key in completed.stdout.split("\0"):
         if not key:
             continue
         section, _, rest = key.partition(".")
         name, _, variable = rest.rpartition(".")
+        if key == "extensions.partialclone" or (section == "remote" and variable == "promisor"):
+            partial_clone = True
+            continue
         if section != "filter" or not name or variable not in (*_FILTER_COMMANDS, "required"):
             continue
         if "=" in name:
             return None
         names.add(name)
+
+    if partial_clone and not _git_turns_lazy_fetch_off():
+        return None
 
     overrides: list[str] = []
     for name in sorted(names):
@@ -144,7 +212,7 @@ def working_tree_is_dirty(root: Path) -> bool | None:
     ``False`` is an answer -- "clean" -- and is only given when git said so. A status that
     failed, timed out or was not available at all is ``None``, never ``False``.
     """
-    status = _git(root, "status", "--porcelain")
+    status = _git(root, "status", "--porcelain", *_STAY_OUT_OF_SUBMODULES)
     if status is None:
         return None
     return bool(status)
@@ -235,7 +303,16 @@ def newly_added_files(root: Path) -> frozenset[str] | None:
     # The pathspec is a single "." rather than the caller's file list: it keeps the walk
     # inside ``root`` without ever building a command line out of an arbitrary number of
     # paths, which a pre-commit hook on a large change would otherwise overflow.
-    raw = _git_output(root, "status", "--porcelain", "-z", "--untracked-files=all", "--", ".")
+    raw = _git_output(
+        root,
+        "status",
+        "--porcelain",
+        "-z",
+        "--untracked-files=all",
+        *_STAY_OUT_OF_SUBMODULES,
+        "--",
+        ".",
+    )
     if raw is None:
         return None
 

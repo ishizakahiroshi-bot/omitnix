@@ -33,11 +33,19 @@ and the project follows [semantic versioning](https://semver.org/spec/v2.0.0.htm
 - git is now called with the commands a repository's own git configuration
   can name switched off: the fsmonitor hook, every other hook, the signature
   program of `git log`, and content filters (`filter.<name>.clean`,
-  `smudge`, `process`). Scanning a repository that is not your own, such as
-  an unpacked archive with its `.git`, no longer runs anything its
-  configuration names. `git status` also no longer writes the refreshed
-  index back. A file normally cleaned by a filter (Git LFS, for example)
-  whose timestamp changed may now be reported as a dirty working tree.
+  `smudge`, `process`). git is also told not to fetch the missing objects
+  of a partial clone, which would run the transport the configuration
+  names (`core.sshCommand`, for example); a git older than 2.44 cannot be
+  told so, and with it a partial clone is answered as unknown instead.
+  `git status` no longer looks inside the working tree of a submodule,
+  whose own configuration names filters of its own: a submodule checked
+  out at another commit than the recorded one still makes the working tree
+  dirty, but uncommitted edits inside a submodule no longer do. Scanning a
+  repository that is not your own, such as an unpacked archive with its
+  `.git`, no longer runs anything its configuration names. `git status`
+  also no longer writes the refreshed index back. A file normally cleaned
+  by a filter (Git LFS, for example) whose timestamp changed may now be
+  reported as a dirty working tree.
 - `table_gaps` in `index.json` (and per repository in `workspace.json`) has
   a new `unknown_count`: the files that could not be read at all (`unknown`)
   although their adapter reports tables. A table mentioned only in such a
