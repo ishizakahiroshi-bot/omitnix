@@ -390,6 +390,58 @@ def test_an_adapter_that_reports_no_tables_marks_no_table(
     assert report.table_gaps == TableGaps()
 
 
+NOT_UTF8 = b"summary: \xff\xfe broken\nreads: hidden_table\n"
+
+
+def test_a_file_that_could_not_be_read_at_all_says_the_table_list_may_be_short(
+    tmp_path: Path, with_test_adapters: None
+) -> None:
+    """A file whose adapter reports tables, but which could not be read at all, may be the
+    only place a table is mentioned. It is counted on its own, beside the statements: it
+    is not one of the files with unreadable statements, and is not named there."""
+    write_repo(tmp_path, {"api/orders_list.flow": ORDERS_FLOW})
+    (tmp_path / "api" / "broken.flow").write_bytes(NOT_UTF8)
+    report = build_report(load_config(tmp_path))
+
+    assert report.file("api/broken.flow").status is Status.UNKNOWN
+    assert report.table_gaps.files == ()
+    assert report.table_gaps.unresolved_count == 0
+    assert report.table_gaps.unknown_count == 1
+    assert "1 file that may read or write tables could not be read" in report.table_gaps.note
+    assert "may be incomplete" in report.table_gaps.note
+    assert all(table.unresolved_in == () for table in report.tables)
+
+
+def test_unreadable_statements_and_unreadable_files_are_counted_apart(
+    tmp_path: Path, with_test_adapters: None
+) -> None:
+    config = sample_repo(tmp_path)
+    (tmp_path / "api" / "broken.flow").write_bytes(NOT_UTF8)
+    report = build_report(config)
+
+    assert report.table_gaps.files == ("api/orders_export.flow",)
+    assert report.table_gaps.unresolved_count == 1
+    assert report.table_gaps.unknown_count == 1
+    assert report.table_gaps.note.startswith(
+        "1 statement in 1 file could not be read and "
+        "1 file that may read or write tables could not be read at all"
+    )
+
+
+def test_a_file_that_reports_no_tables_and_could_not_be_read_marks_nothing(
+    tmp_path: Path, with_test_adapters: None
+) -> None:
+    """The note adapter never reports a table, so its unreadable file hides none."""
+    write_repo(tmp_path, {"api/orders_list.flow": ORDERS_FLOW})
+    (tmp_path / "docs").mkdir()
+    (tmp_path / "docs" / "broken.note").write_bytes(NOT_UTF8)
+    report = build_report(load_config(tmp_path))
+
+    assert report.file("docs/broken.note").status is Status.UNKNOWN
+    assert report.table_gaps == TableGaps()
+    assert report.table_gaps.note == ""
+
+
 def test_schema_snapshot_tables_appear_even_with_no_reference(
     tmp_path: Path, with_test_adapters: None
 ) -> None:

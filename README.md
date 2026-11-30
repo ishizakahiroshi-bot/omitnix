@@ -129,11 +129,12 @@ A table's `read_by` and `written_by` are what was *legible*, not what the reposi
 "table_gaps": {
   "files": ["api/orders_export.php"],
   "unresolved_count": 1,
+  "unknown_count": 0,
   "note": "1 statement in 1 file could not be read, so the table list may be incomplete: ..."
 }
 ```
 
-`note` is empty and `unresolved_count` is `0` on a run where every statement was read. The same sentence is printed on stderr, because the table list is the half of the output people quote without opening the file records. This was found by pointing the tool at a real repository on 2026-09-11: a single full-text search clause sqlglot could not parse was the only place one table was read, and the reverse index said nothing read it.
+`unknown_count` counts the files that could not be read at all (status `unknown`) although their adapter reports tables: nothing in them was read, so a table mentioned only there is missing too. They are not in `files`, because they hold no statement that was counted; each one is in the file records with its reason. `note` is empty and both counts are `0` on a run where every statement of every such file was read. The same sentence is printed on stderr, because the table list is the half of the output people quote without opening the file records. This was found by pointing the tool at a real repository on 2026-09-11: a single full-text search clause sqlglot could not parse was the only place one table was read, and the reverse index said nothing read it.
 
 ### The five states behind every field
 

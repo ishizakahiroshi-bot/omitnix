@@ -265,6 +265,7 @@ def test_a_table_whose_file_could_not_be_read_in_full_is_marked_here_too(
 
     assert by_repo["alpha"]["tables"][0]["unresolved_in"] == []
     assert by_repo["alpha"]["table_gaps"]["unresolved_count"] == 0
+    assert by_repo["alpha"]["table_gaps"]["unknown_count"] == 0
     assert by_repo["beta"]["tables"][0]["unresolved_in"] == ["beta/write.flow"]
     assert by_repo["beta"]["table_gaps"]["files"] == ["beta/write.flow"]
     assert "may be incomplete" in by_repo["beta"]["table_gaps"]["note"]

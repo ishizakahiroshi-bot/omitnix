@@ -175,11 +175,15 @@ git が答えられなかったとき（失敗した・時間切れ・比べる�
 "table_gaps": {
   "files": ["api/orders_export.php"],
   "unresolved_count": 1,
+  "unknown_count": 0,
   "note": "1 statement in 1 file could not be read, so the table list may be incomplete: ..."
 }
 ```
 
-すべての文が読めた実行では `note` は空、`unresolved_count` は `0` です。
+`unknown_count` は、アダプタがテーブルを報告するのに、ファイルごと読めなかった（状態 `unknown` の）ファイルの数です。
+中身を何も読めていないので、そこにしか出てこないテーブルも一覧から抜けます。
+数えた文が無いので `files` には入りません。名前と理由は各ファイルの記録にあります。
+そうしたファイルの文がすべて読めた実行では `note` は空、2 つの件数は `0` です。
 同じ文は標準エラーにも出ます。テーブル一覧は、ファイル記録を開かない人が引用する側の半分だからです。
 
 これは 2026-09-11 に、実際のリポジトリへツールを向けて見つかりました。

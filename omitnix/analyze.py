@@ -316,12 +316,19 @@ def _reports_tables(record: FileRecord) -> bool:
     )
 
 
-def _table_evidence_gaps(records: tuple[FileRecord, ...]) -> TableGaps:
+def _table_evidence_gaps(
+    records: tuple[FileRecord, ...], adapter_set: AdapterSet
+) -> TableGaps:
     """The files holding a statement that could be touching a table nobody can see.
 
     Counted per file as well as named, because the two facts are needed in two places:
     the names mark the tables those files *were* observed to touch, and the total is the
     only place a table missing from the index entirely can be accounted for at all.
+
+    A file that could not be read at all is counted apart. Its record has no fields, so
+    :func:`_reports_tables` cannot tell from it whether it might hold a table; its
+    adapter's declared capabilities can. Only an adapter that declares ``reads`` or
+    ``writes`` puts a table in the index, so only its unknown files can be hiding one.
     """
     per_file = {
         record.path: count
@@ -329,7 +336,21 @@ def _table_evidence_gaps(records: tuple[FileRecord, ...]) -> TableGaps:
         if _reports_tables(record)
         and (count := sum(1 for item in record.unresolved if hides_a_table_reference(item.code)))
     }
-    return TableGaps(files=tuple(sorted(per_file)), unresolved_count=sum(per_file.values()))
+    table_adapters = {
+        adapter.name
+        for adapter in adapter_set.adapters
+        if Capability.READS in adapter.capabilities or Capability.WRITES in adapter.capabilities
+    }
+    unknown = sum(
+        1
+        for record in records
+        if record.status is Status.UNKNOWN and record.adapter in table_adapters
+    )
+    return TableGaps(
+        files=tuple(sorted(per_file)),
+        unresolved_count=sum(per_file.values()),
+        unknown_count=unknown,
+    )
 
 
 def _table_index(
@@ -508,7 +529,7 @@ def assemble_report(
         tracked_only=tracked_only,
         discovery_note=discovery_note,
     )
-    table_gaps = _table_evidence_gaps(ordered)
+    table_gaps = _table_evidence_gaps(ordered, adapter_set)
     return Report(
         generated=generated,
         coverage=coverage,

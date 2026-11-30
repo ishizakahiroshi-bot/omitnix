@@ -822,6 +822,7 @@ def _repo_payload(run: RepositoryRun) -> dict[str, Any]:
     payload["table_gaps"] = {
         "files": [record_id(run.repo, path) for path in run.report.table_gaps.files],
         "unresolved_count": run.report.table_gaps.unresolved_count,
+        "unknown_count": run.report.table_gaps.unknown_count,
         "note": run.report.table_gaps.note,
     }
     payload["documents"] = [str(path) for path in run.documents]

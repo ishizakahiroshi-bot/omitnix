@@ -266,7 +266,12 @@ def test_a_run_with_nothing_unreadable_says_so_by_saying_nothing(
 ) -> None:
     """The keys stay, the note is empty. A reader must not have to tell absent from none."""
     payload = to_payload(build(tmp_path))
-    assert payload["table_gaps"] == {"files": [], "unresolved_count": 0, "note": ""}
+    assert payload["table_gaps"] == {
+        "files": [],
+        "unresolved_count": 0,
+        "unknown_count": 0,
+        "note": "",
+    }
 
 
 def test_tables_with_no_reference_are_reported_never_as_unused(
