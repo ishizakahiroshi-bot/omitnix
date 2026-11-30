@@ -74,6 +74,28 @@ def test_checkouts_do_not_keep_the_job_token() -> None:
                 assert step.get("with", {}).get("persist-credentials") is False
 
 
+def test_every_action_is_pinned_to_a_commit() -> None:
+    # A tag or a branch (`@v4`, `@release/v1`) can be moved by whoever controls the
+    # action, and every job here feeds what is uploaded under this project's name.
+    for name, job in load_workflow()["jobs"].items():
+        for step in job["steps"]:
+            uses = step.get("uses")
+            if uses is None:
+                continue
+            ref = str(uses).rpartition("@")[2]
+            assert re.fullmatch(r"[0-9a-f]{40}", ref), f"{name}: {uses} is not a commit"
+
+
+def test_the_build_tooling_is_pinned() -> None:
+    steps = load_workflow()["jobs"]["build"]["steps"]
+    commands = "\n".join(str(step.get("run", "")) for step in steps)
+    assert re.search(r"\bbuild==\d+(\.\d+)+\b", commands)
+    assert re.search(r"\bhatchling==\d+(\.\d+)+\b", commands)
+    # The pinned hatchling is only what builds if the build does not fetch its own.
+    assert "--no-isolation" in commands
+    assert "--upgrade build" not in commands
+
+
 def posix_shell() -> str | None:
     shell = shutil.which("bash")
     # On Windows the bash on PATH may be the WSL launcher, which runs in another
