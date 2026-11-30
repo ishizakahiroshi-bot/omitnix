@@ -22,9 +22,13 @@ on:
 permissions:
   contents: read
 
+# Only a pull request's runs are cancelled by a newer one. Its gate measures against the
+# base branch, so the newer run covers everything the cancelled one would have. A push
+# gates only what that push added (before...HEAD), so cancelling it would leave its files
+# gated by nobody while the branch goes green on the next push.
 concurrency:
   group: ci-${{ github.workflow }}-${{ github.ref }}
-  cancel-in-progress: true
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
 
 jobs:
   lint:
