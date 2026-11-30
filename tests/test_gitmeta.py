@@ -197,3 +197,30 @@ def test_the_scanned_repository_still_answers_with_the_commands_switched_off(
     assert gitmeta.working_tree_is_dirty(root) is True
     assert gitmeta.newly_added_files(root) == frozenset({"new.txt"})
     assert gitmeta.tracked_files(root) == ("base.txt",)
+
+
+# -- Whether the working tree is dirty, when git cannot say ----------------------------
+
+
+def test_a_clean_and_a_dirty_working_tree_are_told_apart(tmp_path: Path) -> None:
+    root = repository(tmp_path / "repo")
+    assert gitmeta.working_tree_is_dirty(root) is False
+    (root / "new.txt").write_text("new\n", encoding="utf-8")
+    assert gitmeta.working_tree_is_dirty(root) is True
+
+
+def test_a_working_tree_git_cannot_answer_for_is_not_called_clean(tmp_path: Path) -> None:
+    """"Clean" is an answer. A directory git cannot ask about has no answer, and the
+    document must not record one."""
+    plain = tmp_path / "not-a-repository"
+    plain.mkdir()
+    assert gitmeta.working_tree_is_dirty(plain) is None
+
+
+def test_a_git_status_that_fails_is_not_called_clean(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    root = repository(tmp_path / "repo")
+    (root / "new.txt").write_text("new\n", encoding="utf-8")
+    monkeypatch.setattr(gitmeta, "_git_output", lambda _root, *_args: None)
+    assert gitmeta.working_tree_is_dirty(root) is None

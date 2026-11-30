@@ -358,7 +358,9 @@ class GeneratedMeta:
     """
 
     commit: str | None
-    dirty: bool
+    #: ``True`` / ``False`` as git reported it; ``None`` when git could not say (it failed,
+    #: timed out, or there is no commit), never a guess of ``False``.
+    dirty: bool | None
     tool: str
     partial: bool
     adapters: tuple[AdapterInfo, ...] = ()
@@ -379,6 +381,8 @@ class GeneratedMeta:
     def commit_label(self) -> str:
         if self.commit is None:
             return "unknown (not a git working tree)"
+        if self.dirty is None:
+            return f"{self.commit} (working tree state unknown)"
         return f"{self.commit}{' (working tree dirty)' if self.dirty else ''}"
 
     def to_json(self) -> dict[str, Any]:

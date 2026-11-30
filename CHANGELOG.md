@@ -33,6 +33,12 @@ and the project follows [semantic versioning](https://semver.org/spec/v2.0.0.htm
   configuration names. `git status` also no longer writes the refreshed
   index back. A file normally cleaned by a filter (Git LFS, for example)
   whose timestamp changed may now be reported as a dirty working tree.
+- `generated.dirty` in `index.json`, and `dirty` per repository in
+  `workspace.json`, is now `null` when git could not say whether the working
+  tree had changes (`git status` failed or timed out, or there is no commit).
+  It used to be `false`, which read as a clean working tree. A tool reading
+  these documents has to accept `null` there. `--check` does not compare
+  `dirty`, so a committed `index.json` is not made stale by this.
 - A PHP `require` / `include` whose path differs from the repository's file
   only in letter case (`LIB/DB.PHP` for `lib/db.php`) is no longer followed
   on any machine. It used to be followed on a case-insensitive disk and

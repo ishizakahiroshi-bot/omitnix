@@ -148,6 +148,10 @@ Coverage: 202/255 analyzed, 8 unresolved, 0 unknown, 45 unclaimed
 }
 ```
 
+`dirty` が `true` / `false` になるのは、git が答えたときだけです。
+git が答えられなかったとき（失敗した・時間切れ・比べるコミットが無い）は `null` で、`false` と推測して書くことはありません。
+`index.json` を読む側は、ここで `null` を受け付ける必要があります。
+
 `--check` が 2 つの実行を比べるとき、`generated` の大半は比較から外れます。
 コミットと dirty 旗はコミットのたびに変わり、それは目録が古いかどうかとは無関係だからです。
 `tracked_only` だけは例外で、これは**発見が何という問いに答えたか**を記録しているので、

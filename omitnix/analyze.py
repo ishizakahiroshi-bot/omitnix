@@ -496,9 +496,12 @@ def assemble_report(
             f"Statuses found: {seen}"
         )
 
+    commit = commit_of(config.root)
     generated = GeneratedMeta(
-        commit=commit_of(config.root),
-        dirty=working_tree_is_dirty(config.root),
+        commit=commit,
+        # Without a commit there is nothing the working tree could differ from, so its
+        # state is unknown too, whatever ``git status`` happens to print.
+        dirty=working_tree_is_dirty(config.root) if commit is not None else None,
         tool=TOOL,
         partial=partial,
         adapters=adapter_set.info(),

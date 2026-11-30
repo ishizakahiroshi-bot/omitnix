@@ -19,7 +19,7 @@ from pathlib import Path
 
 from omitnix.analyze import build_report
 from omitnix.config import load_config
-from omitnix.model import Capability, FieldState, Status
+from omitnix.model import Capability, FieldState, GeneratedMeta, Status
 from omitnix.render import payload_for_check, render_json, to_payload
 
 from .conftest import EXPORT_FLOW, ORDERS_FLOW, PLAIN_NOTE, REINDEX_FLOW, write_repo
@@ -63,6 +63,27 @@ def test_json_round_trips_and_check_ignores_commit_and_dirty_but_not_discovery_m
     # not compare equal, so it is the one field of `generated` that survives here.
     assert checked["generated"] == {"tracked_only": payload["generated"]["tracked_only"]}
     assert render_json(report).endswith("\n")
+
+
+def test_a_run_git_cannot_answer_for_records_dirty_as_unknown(
+    tmp_path: Path, with_test_adapters: None
+) -> None:
+    """Outside a git working tree neither the commit nor the state of the working tree is
+    known. ``dirty: false`` would say the tree was clean; it has to be ``null``."""
+    payload = to_payload(build(tmp_path))
+    assert payload["generated"]["commit"] is None
+    assert payload["generated"]["dirty"] is None
+
+
+def test_the_commit_label_says_when_the_working_tree_state_is_unknown() -> None:
+    def label(commit: str | None, dirty: bool | None) -> str:
+        meta = GeneratedMeta(commit=commit, dirty=dirty, tool="omitnix", partial=False)
+        return meta.commit_label()
+
+    assert label("abc", False) == "abc"
+    assert label("abc", True) == "abc (working tree dirty)"
+    assert label("abc", None) == "abc (working tree state unknown)"
+    assert label(None, None) == "unknown (not a git working tree)"
 
 
 def test_field_states_survive_serialisation(tmp_path: Path, with_test_adapters: None) -> None:

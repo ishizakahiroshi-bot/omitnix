@@ -138,8 +138,15 @@ def commit_of(root: Path) -> str | None:
     return _git(root, "rev-parse", "HEAD") or None
 
 
-def working_tree_is_dirty(root: Path) -> bool:
+def working_tree_is_dirty(root: Path) -> bool | None:
+    """Whether the working tree has changes, or None when git could not say.
+
+    ``False`` is an answer -- "clean" -- and is only given when git said so. A status that
+    failed, timed out or was not available at all is ``None``, never ``False``.
+    """
     status = _git(root, "status", "--porcelain")
+    if status is None:
+        return None
     return bool(status)
 
 

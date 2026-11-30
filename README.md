@@ -112,6 +112,8 @@ Coverage: 202/255 analyzed, 8 unresolved, 0 unknown, 45 unclaimed
 }
 ```
 
+`dirty` is `true` or `false` only when git said so. It is `null` when git could not say — it failed or timed out, or there is no commit to compare with — never a guess of `false`. A reader of `index.json` has to accept `null` there.
+
 Most of `generated` is excluded when `--check` compares two runs — see [Usage](#usage) — because the commit and dirty flag differ on every commit for reasons that have nothing to do with whether the inventory is stale. `tracked_only` is the exception: it says which question discovery answered, and two runs that answered different questions must not compare equal (see [What it looks at by default](#what-it-looks-at-by-default)).
 
 And it never says "unused". It says: no static reference was observed by this analyzer at this commit.
