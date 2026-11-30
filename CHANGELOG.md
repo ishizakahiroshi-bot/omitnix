@@ -66,6 +66,22 @@ and the project follows [semantic versioning](https://semver.org/spec/v2.0.0.htm
   ending in a long run of asterisks, and a file made of many short strings
   each held up a run or a `--gate` for minutes; they are now read in time
   proportional to their length, with the same results.
+- A PHP statement sqlglot can only read as an opaque command
+  (`REPLACE INTO ...`) is now `unresolved` with `sql_unsupported`, as it
+  already was in the other adapters, instead of leaving the file `analyzed`
+  with no tables.
+- A SQL string passed to a call in the middle of a concatenation
+  (`"Orders: " + db.prepare("SELECT ...")`) is now read. It used to be
+  hidden by the concatenation around it, in PHP, Python, Go, TS/JS and Rust.
+- A Python template in parentheses (`("SELECT ... %s " "WHERE ...") % x`)
+  is now reported as assembled at run time, like the same template without
+  them.
+- A run-time value written directly against a table name (`wp_{$suffix}`,
+  `log_%s`) now makes the table a run-time value (`dynamic_table_name`)
+  instead of recording the visible prefix (`wp_`, `log_`) as a table.
+
+  These can add tables and reasons to a committed `index.json`, so
+  `--check` reports it out of date until it is regenerated.
 
 ## 0.1.4 — 2026-10-25
 

@@ -25,27 +25,33 @@ import functools
 import os
 import re
 from collections.abc import Callable, Iterable
-from dataclasses import dataclass, field
+from dataclasses import dataclass
 from pathlib import Path
 from typing import Any
 
 from ..model import Capability
-from ..reasons import (
+from ..reasons import (  # noqa: F401 - the codes this adapter emits, importable from here
     DYNAMIC_SQL,
     DYNAMIC_TABLE_NAME,
     INDIRECT_CALL_DEPTH,
     SELECT_STAR,
     SQL_UNREADABLE,
+    SQL_UNSUPPORTED,
     TABLE_NOT_IN_SCHEMA,
 )
-from ._extract import outermost, syntax_error_reason
+from ._extract import (
+    Findings,
+    absorb,
+    node_key,
+    syntax_error_reason,
+    unread_candidates,
+)
 from ._sql import (
     FORMAT_SPEC,
     PLACEHOLDER,
-    SqlReading,
+    attach_holes,
     looks_like_sql,
     read_sql,
-    reads_as_written_sql,
 )
 from ._treesitter import GrammarUnavailable, Parsed, load_grammar, text_of
 from .base import Adapter, AnalysisRequest, AnalysisResult
@@ -105,16 +111,25 @@ def _operator(node: Any) -> str:
     return text_of(child) if child is not None else ""
 
 
-def _value_of(node: Any, constants: dict[str, str] | None = None) -> tuple[str, bool]:
+def _value_of(
+    node: Any,
+    constants: dict[str, str] | None = None,
+    read: set[tuple[int, int, str]] | None = None,
+) -> tuple[str, bool]:
     """The text of a string-like expression, and whether it has run-time holes.
 
     Every part the adapter cannot see -- an interpolated variable, a concatenated
     expression, a function call -- becomes :data:`~omitnix.adapters._sql.PLACEHOLDER`, so
     that the surrounding SQL still parses and the parts that *are* visible are not lost
     along with the parts that are not.
+
+    ``read``, when given, collects every node whose text went into the value; see
+    :func:`omitnix.adapters._extract.value_of`.
     """
     kind = node.type
     if kind in _CONTENT_TYPES:
+        if read is not None:
+            read.add(node_key(node))
         return text_of(node), False
     if kind in _DELIMITER_TYPES:
         return "", False
@@ -125,18 +140,26 @@ def _value_of(node: Any, constants: dict[str, str] | None = None) -> tuple[str, 
     if kind == "binary_expression":
         if _operator(node) != ".":
             return f" {PLACEHOLDER} ", True
+        if read is not None:
+            read.add(node_key(node))
         children = [node.child_by_field_name("left"), node.child_by_field_name("right")]
-        return _join((child for child in children if child is not None), constants)
+        return _join((child for child in children if child is not None), constants, read)
     if kind in _TRANSPARENT_TYPES:
-        return _join((child for child in node.children if child.is_named), constants)
+        if read is not None:
+            read.add(node_key(node))
+        return _join((child for child in node.children if child.is_named), constants, read)
     return f" {PLACEHOLDER} ", True
 
 
-def _join(nodes: Iterable[Any], constants: dict[str, str] | None = None) -> tuple[str, bool]:
+def _join(
+    nodes: Iterable[Any],
+    constants: dict[str, str] | None = None,
+    read: set[tuple[int, int, str]] | None = None,
+) -> tuple[str, bool]:
     text = ""
     hole = False
     for node in nodes:
-        part, part_hole = _value_of(node, constants)
+        part, part_hole = _value_of(node, constants, read)
         text += part
         hole = hole or part_hole
     return text, hole
@@ -152,7 +175,7 @@ def _sql_text(node: Any) -> tuple[str, bool]:
     """
     text, hole = _value_of(node)
     substituted, count = FORMAT_SPEC.subn(f" {PLACEHOLDER} ", text)
-    return substituted, hole or bool(count)
+    return attach_holes(substituted), hole or bool(count)
 
 
 def _preview(text: str) -> str:
@@ -164,9 +187,10 @@ def _sql_candidates(parsed: Parsed) -> list[Any]:
     """Every expression that might be a SQL statement, outermost first.
 
     A concatenation and each of its string operands are all captured by the query. Only
-    the outermost survives here: reading ``'DELETE FROM ' . $table`` as its two halves
+    the concatenation survives here: reading ``'DELETE FROM ' . $table`` as its two halves
     would report a statement that reads no table and never mention that a table name was
-    chosen at run time.
+    chosen at run time. A string the concatenation did not read -- the argument of a call
+    it turned into a hole -- is kept as a statement of its own.
     """
     candidates = [
         node
@@ -175,7 +199,7 @@ def _sql_candidates(parsed: Parsed) -> list[Any]:
     ]
     candidates.extend(parsed.get("sql.interpolated"))
     candidates.extend(parsed.get("sql.literal"))
-    return outermost(candidates)
+    return unread_candidates(candidates, lambda node, read: _value_of(node, None, read))
 
 
 # --- one parsed file --------------------------------------------------------------
@@ -238,51 +262,19 @@ def _reachable_through_include(
 
 
 # --- accumulating the answer ------------------------------------------------------
+# Findings and absorb are the shared ones from _extract.py. This file used to keep a copy
+# of both, and the copy lacked the sql_unsupported branch the shared one had: a statement
+# sqlglot could only read as an opaque command left a PHP file analyzed with no tables.
 
 
-@dataclass(slots=True)
-class _Findings:
-    reads: set[str] = field(default_factory=set)
-    writes: set[str] = field(default_factory=set)
-    calls: set[str] = field(default_factory=set)
-    #: (code, detail) pairs, kept in insertion order and deduplicated.
-    unresolved: dict[tuple[str, str], None] = field(default_factory=dict)
-
-    def note(self, code: str, detail: str = "") -> None:
-        self.unresolved[(code, detail)] = None
-
-
-def _absorb(reading: SqlReading, sql: str, dynamic: bool, findings: _Findings) -> None:
-    if not reading.parsed:
-        # Only a statement written the way source writes SQL is worth reporting. A
-        # lower-case candidate that sqlglot refused is far more likely to be prose, and
-        # prose in the Unresolved table buries the findings that matter.
-        if reads_as_written_sql(sql):
-            findings.note(SQL_UNREADABLE, f"sqlglot could not read: {_preview(sql)}")
-        return
-
-    findings.reads.update(reading.reads)
-    findings.writes.update(reading.writes)
-
-    if dynamic:
-        findings.note(DYNAMIC_SQL, f"assembled at run time: {_preview(sql)}")
-    if reading.dynamic_table:
-        findings.note(DYNAMIC_TABLE_NAME, f"the table name is a run-time value: {_preview(sql)}")
-    if reading.select_star:
-        findings.note(
-            SELECT_STAR,
-            f"the tables are known, the columns are not: {_preview(sql)}",
-        )
-
-
-def _harvest_sql(unit: _Unit, accept: Callable[[Any], bool], findings: _Findings) -> None:
+def _harvest_sql(unit: _Unit, accept: Callable[[Any], bool], findings: Findings) -> None:
     for node in _sql_candidates(unit.parsed):
         if not accept(node):
             continue
         sql, dynamic = _sql_text(node)
         if not looks_like_sql(sql):
             continue
-        _absorb(read_sql(sql), sql, dynamic, findings)
+        absorb(read_sql(sql), sql, dynamic, findings)
 
 
 # --- includes ---------------------------------------------------------------------
@@ -449,7 +441,7 @@ class PhpAdapter(Adapter):
             return AnalysisResult.unknown(syntax_error_reason(parsed))
 
         unit = _Unit.of(request.absolute_path, parsed)
-        findings = _Findings()
+        findings = Findings()
 
         _harvest_sql(unit, _everything, findings)
         findings.calls.update(unit.called_names(_everything))
@@ -476,7 +468,7 @@ class PhpAdapter(Adapter):
         unit: _Unit,
         request: AnalysisRequest,
         grammar: Any,
-        findings: _Findings,
+        findings: Findings,
     ) -> None:
         """Follow every resolvable ``require``/``include`` exactly one level.
 
@@ -522,7 +514,7 @@ class PhpAdapter(Adapter):
         unit: _Unit,
         included: list[_Unit],
         called_by_this_file: set[str],
-        findings: _Findings,
+        findings: Findings,
         root: Path,
     ) -> None:
         """Count the calls that a second hop would have followed.
@@ -560,7 +552,7 @@ class PhpAdapter(Adapter):
                         )
 
     @staticmethod
-    def _check_against_schema(request: AnalysisRequest, findings: _Findings) -> None:
+    def _check_against_schema(request: AnalysisRequest, findings: Findings) -> None:
         """Flag a table this file touches that the schema snapshot does not have.
 
         Only when a snapshot is configured. It catches a typo and a statement left behind

@@ -92,13 +92,20 @@ def _is_templated(node: Any) -> bool:
     Both put the value into the SQL text itself, which is what the ``dynamic_sql`` finding
     is about; the identical characters passed as a second argument to ``execute()`` are
     bound by the driver and change no SQL at all.
+
+    Parentheses around the string change nothing, so they are looked through:
+    ``("SELECT ... %s " "WHERE ...") % value`` is the usual way to template a statement
+    long enough to need two lines.
     """
-    parent = node.parent
+    current = node
+    while current.parent is not None and current.parent.type == "parenthesized_expression":
+        current = current.parent
+    parent = current.parent
     if parent is None:
         return False
     if parent.type == "binary_operator" and operator_of(parent) == "%":
         left = parent.child_by_field_name("left")
-        return left is not None and left.start_byte == node.start_byte
+        return left is not None and left.start_byte == current.start_byte
     if parent.type == "attribute":
         attribute = parent.child_by_field_name("attribute")
         return attribute is not None and text_of(attribute) == "format"

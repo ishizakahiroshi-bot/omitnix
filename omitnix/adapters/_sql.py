@@ -63,14 +63,34 @@ _CLAUSE_EVIDENCE = re.compile(
 #: nothing back changes no match: the conversion letters are neither flags nor digits.
 FORMAT_SPEC = re.compile(r"%(?:\d++\$)?[-+ 0#']*+[\d.]*+[bcdeEfFgGosuxX%]")
 
+#: A hole written directly against a name: ``wp_{$suffix}``, ``orders_%s``. Spaced off
+#: like any other hole, it reads as the visible prefix aliased to the placeholder, and the
+#: prefix becomes a table nobody has.
+_HOLE_AFTER_NAME = re.compile(rf"(?<=[A-Za-z0-9_]) {PLACEHOLDER}")
+_HOLE_BEFORE_NAME = re.compile(rf"{PLACEHOLDER} (?=[A-Za-z0-9_])")
+
 __all__ = [
     "PLACEHOLDER",
     "FORMAT_SPEC",
     "SqlReading",
+    "attach_holes",
     "looks_like_sql",
     "reads_as_written_sql",
     "read_sql",
 ]
+
+
+def attach_holes(text: str) -> str:
+    """Join a run-time hole to the name it was written against.
+
+    Holes are substituted as `` omitnix_placeholder `` so that one standing alone still
+    parses. Where the source put no space between a hole and an identifier, the value
+    becomes part of that identifier at run time, so the space added around the hole is
+    taken out again: ``wp_ omitnix_placeholder`` becomes ``wp_omitnix_placeholder``, which
+    :func:`read_sql` knows is a name chosen at run time. Whitespace that was in the source
+    is kept, so ``"FROM orders " . $where`` still reads ``orders``.
+    """
+    return _HOLE_BEFORE_NAME.sub(PLACEHOLDER, _HOLE_AFTER_NAME.sub(PLACEHOLDER, text))
 
 
 @dataclass(frozen=True, slots=True)
@@ -211,7 +231,8 @@ def read_sql(sql: str) -> SqlReading:
             name = table.name
             if not name or name in cte_names:
                 continue
-            if name == PLACEHOLDER:
+            if PLACEHOLDER in name:
+                # The whole name, or part of it (see attach_holes), is a run-time value.
                 dynamic_table = True
                 continue
             (writes if id(table) in targets else reads).add(name)
