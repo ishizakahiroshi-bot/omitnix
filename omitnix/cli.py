@@ -46,7 +46,7 @@ from .model import Status
 from .output import write_document
 from .registry import build_adapter_set
 from .render import payload_for_check, render_json, stored_index_problem, to_payload
-from .scan import discover_files
+from .scan import discover_files, select_files
 from .schema import load_schema_tables
 from .workspace import (
     WORKSPACE_OUTPUT_DIR,
@@ -700,6 +700,10 @@ def main(argv: list[str] | None = None, out=None, err=None) -> int:
         config = load_config(args.root, args.config)
         if args.gate:
             return _run_gate(args, config, out, err)
+        # A requested path that is not a file under the root never reaches the analysis,
+        # so the report cannot count it. Named here, as --gate names it, so a hook handing
+        # over the wrong paths does not finish green having analyzed nothing.
+        missing = select_files(config, args.files).missing if args.files else ()
         report = build_report(config, files=args.files, tracked_only=not args.all_files)
     except OmitnixError as exc:
         print(f"omitnix: {exc}", file=err)
@@ -718,6 +722,8 @@ def main(argv: list[str] | None = None, out=None, err=None) -> int:
         print(f"omitnix: {report.table_gaps.note}", file=err)
 
     if args.files:
+        for path in missing:
+            print(f"omitnix: no such file under {config.root}: {path}", file=err)
         selection_note = report.coverage.skipped_by_config
         if selection_note:
             print(

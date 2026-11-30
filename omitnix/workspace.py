@@ -32,6 +32,7 @@ from __future__ import annotations
 import importlib
 import json
 import os
+import posixpath
 import re
 import time
 from collections.abc import Iterable
@@ -41,7 +42,7 @@ from pathlib import Path
 from typing import Any
 
 from .analyze import TOOL, analyze_file, assemble_report, build_report
-from .config import Config, load_config
+from .config import DEFAULT_OUTPUT_DIR, Config, load_config
 from .errors import OmitnixError
 from .gitmeta import last_commit_date_for, main_worktree_of
 from .globs import glob_match, normalize
@@ -964,12 +965,29 @@ def _answers_this_run_lost(
     )
 
 
-def _pointer_files(repo_root: Path) -> tuple[str, ...]:
+def _index_rel(config: Config) -> str:
+    """Where this repository's index lives, relative to its root, as git names it."""
+    return posixpath.normpath(config.json_path.relative_to(config.root).as_posix())
+
+
+def _pointer_needle(index_rel: str) -> str:
+    """What an instruction file has to say to be pointing at the index.
+
+    The default location keeps the looser needle it always had, so an instruction that
+    names the index without the leading dot still counts. A repository that moved the
+    index with ``output_dir`` is pointed at only by naming where it moved to.
+    """
+    if index_rel == f"{DEFAULT_OUTPUT_DIR}/index.json":
+        return _POINTER_NEEDLE
+    return index_rel
+
+
+def _pointer_files(repo_root: Path, needle: str = _POINTER_NEEDLE) -> tuple[str, ...]:
     found: list[str] = []
     for name in _POINTER_FILES:
         path = repo_root / name
         try:
-            if path.is_file() and _POINTER_NEEDLE in path.read_text(
+            if path.is_file() and needle in path.read_text(
                 encoding="utf-8", errors="replace"
             ):
                 found.append(name)
@@ -1025,6 +1043,12 @@ def survey_repository(
             detail=f"{type(exc).__name__}: {exc}",
         )
 
+    # Both the date and the pointer follow output_dir. Looking at the default location
+    # reports a moved index as never committed and as named by nobody.
+    index_rel = _index_rel(config)
+    if index_rel != f"{DEFAULT_OUTPUT_DIR}/index.json":
+        pointers = _pointer_files(repo_root, _pointer_needle(index_rel))
+
     json_path = config.json_path
     if not json_path.is_file():
         return DeploymentStatus(
@@ -1035,7 +1059,7 @@ def survey_repository(
             main_worktree=main_tree,
         )
 
-    applied = last_commit_date_for(repo_root, ".omitnix/index.json")
+    applied = last_commit_date_for(repo_root, index_rel)
 
     # build_report, not run_repository. The workspace runner caches adapter sets and
     # can be handed a different adapter search path, so reusing it compares the stored

@@ -459,6 +459,25 @@ def test_partial_run_writes_when_asked(tmp_path: Path, with_test_adapters: None)
     assert len(payload["files"]) == 1
 
 
+def test_a_requested_path_that_was_not_found_is_named(
+    tmp_path: Path, with_test_adapters: None
+) -> None:
+    root = clean_repo(tmp_path)
+    assert run(["--root", str(root)])[0] == EXIT_OK
+
+    code, out, err = run(
+        ["--root", str(root), "--files", "api/orders_list.flow", "api/no_such.flow"]
+    )
+
+    # A path that never reached the analysis has to be said out loud. Without it a hook
+    # handing over the wrong paths stays green while analyzing nothing.
+    assert "no such file under" in err
+    assert "api/no_such.flow" in err
+    assert "Coverage: 1/1 analyzed" in out
+    # Reported, not refused: the exit code is unchanged so existing hooks keep working.
+    assert code == EXIT_OK
+
+
 def test_bad_configuration_is_reported_not_raised(tmp_path: Path, with_test_adapters: None) -> None:
     write_repo(tmp_path, {".omitnix.yaml": "excludes: []\n"})
     code, _, err = run(["--root", str(tmp_path)])

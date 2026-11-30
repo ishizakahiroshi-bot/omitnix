@@ -88,6 +88,14 @@ and the project follows [semantic versioning](https://semver.org/spec/v2.0.0.htm
   instead of counting as `unclaimed` under the option's value. A first line
   longer than the 256 bytes read to find the interpreter no longer has a
   cut-off word taken for one; it stays `unclaimed` and says why.
+- `--files` now names, on standard error, each requested path that is not a
+  file under the root, as `--gate` already did. It used to drop them
+  silently and report `Coverage: 0/0 analyzed`. The exit code is unchanged.
+- `--workspace --status` now follows `output_dir`: the `applied` date is
+  the last commit of the index where the configuration puts it, and
+  `pointed at by` looks for that path in `CLAUDE.md` / `AGENTS.md`. A
+  repository that moved its index used to be reported with no date and as
+  named by nobody.
 
 ## 0.1.4 — 2026-10-25
 

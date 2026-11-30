@@ -217,6 +217,36 @@ def test_an_instruction_file_that_does_not_name_the_index_does_not_count(
     assert status.pointed_at_by == ()
 
 
+def test_a_moved_index_is_looked_for_where_the_configuration_puts_it(
+    tmp_path: Path, monkeypatch
+) -> None:
+    import omitnix.workspace as workspace_module
+
+    repo = make_repo(
+        tmp_path,
+        "alpha",
+        {
+            "a.flow": ORDERS_FLOW,
+            ".omitnix.yaml": "output_dir: docs/inventory\n",
+            "CLAUDE.md": "read docs/inventory/index.json before searching\n",
+        },
+    )
+    generate(repo)
+    asked: list[str] = []
+
+    def fake_date(root, path):  # noqa: ANN001, ANN202
+        asked.append(path)
+        return "2026-01-02" if path == "docs/inventory/index.json" else None
+
+    monkeypatch.setattr(workspace_module, "last_commit_date_for", fake_date)
+    status = survey_repository("alpha", repo, tracked_only=False)
+
+    assert status.has_index is True
+    assert asked == ["docs/inventory/index.json"]
+    assert status.applied == "2026-01-02"
+    assert status.pointed_at_by == ("CLAUDE.md",)
+
+
 # --------------------------------------------------------------------------------------
 # The comparison has to match the run that produced the document
 # --------------------------------------------------------------------------------------
