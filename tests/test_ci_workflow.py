@@ -34,6 +34,23 @@ def test_a_push_run_is_never_cancelled_by_a_later_push() -> None:
         assert cancel.replace(" ", "") == "${{github.event_name=='pull_request'}}"
 
 
+def test_each_push_has_a_concurrency_group_of_its_own() -> None:
+    """Turning cancel-in-progress off is not enough on its own. In a shared group, a
+    run that arrives while another is running waits as pending, and the next arrival
+    replaces the pending one whatever cancel-in-progress says -- so of three quick
+    pushes, the middle one would never be gated. A push therefore gets a group no other
+    push shares, while a pull request's runs keep sharing one so a newer run can
+    replace an older one."""
+    concurrency = load_workflow().get("concurrency")
+    if not concurrency:
+        return
+    group = str(concurrency["group"] if isinstance(concurrency, dict) else concurrency)
+    group = group.replace(" ", "")
+    assert "github.ref" in group, group
+    assert "github.event_name=='pull_request'&&" in group, group
+    assert "||github.sha" in group or "||github.run_id" in group, group
+
+
 def test_the_gate_job_has_no_concurrency_of_its_own_that_cancels() -> None:
     gate = load_workflow()["jobs"]["gate"]
     concurrency = gate.get("concurrency") or {}
