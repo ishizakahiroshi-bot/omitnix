@@ -38,7 +38,7 @@ from ..reasons import (
     SQL_UNREADABLE,
     TABLE_NOT_IN_SCHEMA,
 )
-from ._extract import syntax_error_reason
+from ._extract import outermost, syntax_error_reason
 from ._sql import (
     FORMAT_SPEC,
     PLACEHOLDER,
@@ -94,7 +94,8 @@ _HEADER_TYPES = frozenset(
 )
 
 _COMMENT_OPENERS = re.compile(r"^\s*(/\*+|\*+|//+|#+)")
-_COMMENT_CLOSER = re.compile(r"\*+/\s*$")
+#: See ``_COMMENT_CLOSER`` in ``_extract.py`` for the lookbehind.
+_COMMENT_CLOSER = re.compile(r"(?<!\*)\*+/\s*$")
 
 _MAX_DETAIL = 70
 
@@ -159,10 +160,6 @@ def _preview(text: str) -> str:
     return flat[:_MAX_DETAIL] + "..." if len(flat) > _MAX_DETAIL else flat
 
 
-def _contains(outer: Any, inner: Any) -> bool:
-    return outer.start_byte <= inner.start_byte and inner.end_byte <= outer.end_byte
-
-
 def _sql_candidates(parsed: Parsed) -> list[Any]:
     """Every expression that might be a SQL statement, outermost first.
 
@@ -178,14 +175,7 @@ def _sql_candidates(parsed: Parsed) -> list[Any]:
     ]
     candidates.extend(parsed.get("sql.interpolated"))
     candidates.extend(parsed.get("sql.literal"))
-    candidates.sort(key=lambda node: (node.start_byte, -node.end_byte))
-
-    kept: list[Any] = []
-    for node in candidates:
-        if any(_contains(outer, node) for outer in kept):
-            continue
-        kept.append(node)
-    return kept
+    return outermost(candidates)
 
 
 # --- one parsed file --------------------------------------------------------------

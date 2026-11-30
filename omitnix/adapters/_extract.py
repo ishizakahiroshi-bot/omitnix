@@ -64,6 +64,7 @@ __all__ = [
     "harvest_sql",
     "looks_like_endpoint",
     "operator_of",
+    "outermost",
     "preview",
     "sql_text",
     "summary_from_leading_comments",
@@ -109,7 +110,9 @@ _MAX_DETAIL = 70
 #: the two slashes leaves a summary that begins with a stray exclamation mark. Measured on
 #: a fixture, not assumed.
 _COMMENT_OPENERS = re.compile(r"^\s*(/\*+|\*+|//[/!]*|<#|#+|<!--|--+|;+)")
-_COMMENT_CLOSER = re.compile(r"(\*+/|-->|#>)\s*$")
+#: ``(?<!\*)`` makes a run of asterisks match from its first one only. Without it every
+#: asterisk of a long run with no ``/`` after it started an attempt of its own.
+_COMMENT_CLOSER = re.compile(r"((?<!\*)\*+/|-->|#>)\s*$")
 
 #: A description line has to survive this to count as a summary. Machine-readable
 #: preambles -- annotations, build tags, linter directives, licence identifiers -- open
@@ -241,8 +244,20 @@ def sql_text(node: Any, shape: StringShape) -> tuple[str, bool]:
     return substituted, hole or bool(count and shape.format_is_assembly)
 
 
-def _contains(outer: Any, inner: Any) -> bool:
-    return outer.start_byte <= inner.start_byte and inner.end_byte <= outer.end_byte
+def outermost(nodes: Iterable[Any]) -> list[Any]:
+    """The nodes not inside another of them, in source order.
+
+    Nodes of one syntax tree either nest or do not overlap, so after sorting by start
+    (longest first) a node is inside some kept node exactly when it is inside the last one
+    kept. One comparison per node; comparing with every kept node was quadratic in the
+    number of strings in a file.
+    """
+    kept: list[Any] = []
+    for node in sorted(nodes, key=lambda node: (node.start_byte, -node.end_byte)):
+        if kept and node.end_byte <= kept[-1].end_byte:
+            continue
+        kept.append(node)
+    return kept
 
 
 def sql_candidates(parsed: Parsed, shape: StringShape) -> list[Any]:
@@ -260,14 +275,7 @@ def sql_candidates(parsed: Parsed, shape: StringShape) -> list[Any]:
     ]
     candidates.extend(parsed.get("sql.interpolated"))
     candidates.extend(parsed.get("sql.literal"))
-    candidates.sort(key=lambda node: (node.start_byte, -node.end_byte))
-
-    kept: list[Any] = []
-    for node in candidates:
-        if any(_contains(outer, node) for outer in kept):
-            continue
-        kept.append(node)
-    return kept
+    return outermost(candidates)
 
 
 # --- accumulating the answer ------------------------------------------------------

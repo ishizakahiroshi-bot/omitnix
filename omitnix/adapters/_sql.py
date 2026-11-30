@@ -55,7 +55,13 @@ _CLAUSE_EVIDENCE = re.compile(
 )
 
 #: printf conversions, which make a string a template rather than a statement.
-FORMAT_SPEC = re.compile(r"%(?:\d+\$)?[-+ 0#']*[\d.]*[bcdeEfFgGosuxX%]")
+#:
+#: The quantifiers are possessive. ``0`` is both a flag and a width digit, so with
+#: ordinary ones a ``%`` followed by a long run of zeros and no conversion letter was
+#: retried at every split of the run -- quadratic in its length, and this pattern runs on
+#: every string in a file before anything decides whether the string is SQL. Giving
+#: nothing back changes no match: the conversion letters are neither flags nor digits.
+FORMAT_SPEC = re.compile(r"%(?:\d++\$)?[-+ 0#']*+[\d.]*+[bcdeEfFgGosuxX%]")
 
 __all__ = [
     "PLACEHOLDER",

@@ -61,6 +61,11 @@ and the project follows [semantic versioning](https://semver.org/spec/v2.0.0.htm
   read: `--check` exits 3 and says to regenerate, and `--status` lists the
   repository as unreadable, instead of a traceback with exit 1. A failure
   surveying one repository no longer ends `--status` for the rest.
+- Reading a file no longer takes time that grows with the square of its
+  size. A string holding `%` followed by a long run of zeros, a comment line
+  ending in a long run of asterisks, and a file made of many short strings
+  each held up a run or a `--gate` for minutes; they are now read in time
+  proportional to their length, with the same results.
 
 ## 0.1.4 — 2026-10-25
 

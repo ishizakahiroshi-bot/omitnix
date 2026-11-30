@@ -22,6 +22,7 @@ The Rust syntax lives in ``omitnix/queries/rust.scm``, not here.
 
 from __future__ import annotations
 
+import bisect
 import re
 from typing import Any
 
@@ -35,6 +36,7 @@ from ._extract import (
     check_against_schema,
     looks_like_sql,
     operator_of,
+    outermost,
     sql_candidates,
     sql_text,
     summary_from_leading_comments,
@@ -127,21 +129,20 @@ _HEADER_TYPES = frozenset(
 )
 
 
-def _inside(node: Any, outers: tuple[Any, ...]) -> bool:
-    return any(
-        outer.start_byte <= node.start_byte and node.end_byte <= outer.end_byte
-        for outer in outers
-    )
+class _Spans:
+    """Nodes that do not overlap, asked whether another node lies inside one of them.
 
+    A binary search over their starts rather than a comparison with each: the question is
+    asked once per string in the file, and asking it of every span was quadratic.
+    """
 
-def _outermost(nodes: list[Any]) -> list[Any]:
-    ordered = sorted(nodes, key=lambda node: (node.start_byte, -node.end_byte))
-    kept: list[Any] = []
-    for node in ordered:
-        if _inside(node, tuple(kept)):
-            continue
-        kept.append(node)
-    return kept
+    def __init__(self, nodes: list[Any]) -> None:
+        self._nodes = outermost(nodes)
+        self._starts = [node.start_byte for node in self._nodes]
+
+    def cover(self, node: Any) -> bool:
+        index = bisect.bisect_right(self._starts, node.start_byte) - 1
+        return index >= 0 and node.end_byte <= self._nodes[index].end_byte
 
 
 def _unwrap_owned(node: Any) -> Any | None:
@@ -220,14 +221,18 @@ def _harvest(parsed: Parsed, findings: Findings) -> None:
         for row in parsed.paired("sql.concat", "sql.concat.name")
         if text_of(row["sql.concat.name"]) == "concat"
     ]
-    adds = _outermost(
-        [node for node in parsed.get("sql.add") if operator_of(node) == "+"]
-    )
-    adds = [node for node in adds if not _inside(node, tuple(concats))]
-    covered = tuple(concats) + tuple(adds)
+    in_a_concat = _Spans(concats)
+    adds = [
+        node
+        for node in outermost(
+            node for node in parsed.get("sql.add") if operator_of(node) == "+"
+        )
+        if not in_a_concat.cover(node)
+    ]
+    covered = _Spans(concats + adds)
 
     for node in sql_candidates(parsed, SHAPE):
-        if _inside(node, covered):
+        if covered.cover(node):
             continue
         sql, dynamic = sql_text(node, SHAPE)
         if not looks_like_sql(sql):

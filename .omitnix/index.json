@@ -1,7 +1,7 @@
 {
   "schema_version": 1,
   "generated": {
-    "commit": "8869016b83000223b3256a80b03c9221c105c997",
+    "commit": "b777b13fd545058369e883cae53c77276c79248f",
     "dirty": true,
     "tool": "omitnix 0.1.4",
     "partial": false,
@@ -138,8 +138,8 @@
     "discovery_note": ""
   },
   "coverage": {
-    "discovered": 132,
-    "analyzed": 77,
+    "discovered": 133,
+    "analyzed": 78,
     "unresolved": 3,
     "unknown": 0,
     "unclaimed": 52,
@@ -2546,6 +2546,35 @@
         "summary": {
           "state": "value",
           "value": "The same source must produce the same document, every time."
+        },
+        "authentication": {
+          "state": "not_configured"
+        },
+        "authorization": {
+          "state": "not_configured"
+        },
+        "reads": {
+          "state": "none_observed",
+          "value": []
+        },
+        "writes": {
+          "state": "none_observed",
+          "value": []
+        },
+        "screen_to_api": {
+          "state": "out_of_scope"
+        }
+      },
+      "unresolved": []
+    },
+    {
+      "path": "tests/test_extraction_cost.py",
+      "adapter": "python",
+      "status": "analyzed",
+      "fields": {
+        "summary": {
+          "state": "value",
+          "value": "The cost of reading a file grows with its size, not with the square of it."
         },
         "authentication": {
           "state": "not_configured"
