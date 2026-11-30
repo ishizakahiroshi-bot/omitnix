@@ -109,3 +109,91 @@ def test_a_top_that_does_not_hold_the_root_is_cannot_tell(
 
     assert gitmeta.newly_added_files(root) is None
     assert gitmeta.added_files_since(root, "HEAD") is None
+
+
+# -- Commands named by the scanned repository's own git configuration ------------------
+#
+# The repository being scanned may not be the scanning person's own: an unpacked archive
+# carries its own .git. Settings in it can name commands that git runs during an ordinary
+# `git status`. None of them may run. Each test below sets one such command to write a
+# marker file, then asks every question omitnix asks git, and checks the marker is absent.
+
+
+def _marker_command(marker: Path) -> str:
+    return f"echo ran >> '{marker.as_posix()}'"
+
+
+def _ask_everything(root: Path) -> None:
+    gitmeta.commit_of(root)
+    gitmeta.working_tree_is_dirty(root)
+    gitmeta.newly_added_files(root)
+    gitmeta.added_files_since(root, "HEAD")
+    gitmeta.tracked_files(root)
+    gitmeta.last_commit_date_for(root, "base.txt")
+    gitmeta.main_worktree_of(root)
+
+
+def _touch_without_changing(path: Path) -> None:
+    """Same bytes, newer time: git has to read the file again to tell it is unchanged."""
+    import os
+    import time
+
+    data = path.read_bytes()
+    path.write_bytes(data)
+    later = time.time() + 120
+    os.utime(path, (later, later))
+
+
+def test_an_fsmonitor_command_in_the_scanned_repository_does_not_run(tmp_path: Path) -> None:
+    root = repository(tmp_path / "repo")
+    marker = tmp_path / "fsmonitor-ran"
+    git(root, "config", "core.fsmonitor", _marker_command(marker))
+    (root / "new.txt").write_text("new\n", encoding="utf-8")
+
+    _ask_everything(root)
+
+    assert not marker.exists()
+
+
+def test_a_clean_filter_in_the_scanned_repository_does_not_run(tmp_path: Path) -> None:
+    root = repository(tmp_path / "repo")
+    marker = tmp_path / "filter-ran"
+    (root / ".gitattributes").write_text("*.txt filter=probe\n", encoding="utf-8")
+    git(root, "add", "-A")
+    git(root, "commit", "-q", "-m", "attributes")
+    git(root, "config", "filter.probe.clean", f"{_marker_command(marker)}; cat")
+    git(root, "config", "filter.probe.process", _marker_command(marker))
+    git(root, "config", "filter.probe.required", "true")
+    _touch_without_changing(root / "base.txt")
+
+    _ask_everything(root)
+
+    assert not marker.exists()
+    # Neutralising the filter must not turn "cannot run" into "cannot tell".
+    assert gitmeta.newly_added_files(root) == frozenset()
+
+
+def test_a_hook_in_the_scanned_repository_does_not_run(tmp_path: Path) -> None:
+    root = repository(tmp_path / "repo")
+    marker = tmp_path / "hook-ran"
+    hook = root / ".git" / "hooks" / "post-index-change"
+    hook.write_text(f"#!/bin/sh\n{_marker_command(marker)}\n", encoding="utf-8", newline="\n")
+    hook.chmod(0o755)
+    _touch_without_changing(root / "base.txt")
+
+    _ask_everything(root)
+
+    assert not marker.exists()
+
+
+def test_the_scanned_repository_still_answers_with_the_commands_switched_off(
+    tmp_path: Path,
+) -> None:
+    root = repository(tmp_path / "repo")
+    git(root, "config", "core.fsmonitor", "false")
+    (root / "new.txt").write_text("new\n", encoding="utf-8")
+
+    assert gitmeta.commit_of(root)
+    assert gitmeta.working_tree_is_dirty(root) is True
+    assert gitmeta.newly_added_files(root) == frozenset({"new.txt"})
+    assert gitmeta.tracked_files(root) == ("base.txt",)

@@ -25,6 +25,14 @@ and the project follows [semantic versioning](https://semver.org/spec/v2.0.0.htm
   repository being scanned, and opening such a path connects to that host
   before anything can be checked. A path on the local machine, relative or
   not, is read as before.
+- git is now called with the commands a repository's own git configuration
+  can name switched off: the fsmonitor hook, every other hook, the signature
+  program of `git log`, and content filters (`filter.<name>.clean`,
+  `smudge`, `process`). Scanning a repository that is not your own, such as
+  an unpacked archive with its `.git`, no longer runs anything its
+  configuration names. `git status` also no longer writes the refreshed
+  index back. A file normally cleaned by a filter (Git LFS, for example)
+  whose timestamp changed may now be reported as a dirty working tree.
 - A PHP `require` / `include` whose path differs from the repository's file
   only in letter case (`LIB/DB.PHP` for `lib/db.php`) is no longer followed
   on any machine. It used to be followed on a case-insensitive disk and

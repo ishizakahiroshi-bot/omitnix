@@ -24,27 +24,106 @@ __all__ = [
 ]
 
 
+#: Options put in front of every git command omitnix runs.
+#:
+#: The repository being scanned is not necessarily the scanning person's own -- an
+#: unpacked archive brings its own ``.git`` -- and settings in it can name commands that
+#: git runs during an ordinary ``git status``: an fsmonitor hook, a hook run when the
+#: index is refreshed and written back, a signature program for ``git log``. omitnix only
+#: reads what git already knows, so none of that is needed, and none of it may run.
+#:
+#: ``--no-optional-locks`` stops ``git status`` writing the refreshed index back, which is
+#: what runs the ``post-index-change`` hook. ``core.hooksPath`` points at a directory that
+#: cannot exist, so no other hook is found either. Content filters are switched off per
+#: name by :func:`_filter_overrides`, because their names come from the configuration.
+_SAFE_OPTIONS: tuple[str, ...] = (
+    "--no-optional-locks",
+    "-c", "core.fsmonitor=false",
+    "-c", "core.hooksPath=/dev/null/omitnix-runs-no-hooks",
+    "-c", "log.showSignature=false",
+)
+
+#: The configuration keys of a content filter that name a command.
+_FILTER_COMMANDS = ("clean", "smudge", "process")
+
+
+def _run(root: Path, args: tuple[str, ...], *, timeout: int, text: bool):  # type: ignore[no-untyped-def]
+    """``git`` with :data:`_SAFE_OPTIONS`, or None when it could not be started."""
+    options: dict[str, object] = {"encoding": "utf-8", "errors": "surrogateescape"} if text else {}
+    try:
+        return subprocess.run(
+            ["git", *_SAFE_OPTIONS, *args],
+            cwd=root,
+            capture_output=True,
+            text=text,
+            check=False,
+            timeout=timeout,
+            **options,
+        )
+    except (OSError, subprocess.SubprocessError):
+        return None
+
+
+def _filter_overrides(root: Path) -> tuple[str, ...] | None:
+    """``-c`` options that switch off every content filter the configuration names.
+
+    A filter is set by name (``filter.<name>.clean``), and ``.gitattributes`` decides which
+    files use which name, so there is no single setting that turns them all off: each name
+    configured for this repository is given an empty command and made not required. An
+    empty command is no filter; without ``required=false`` git would stop instead.
+
+    ``None`` when the configuration could not be read, or names a filter that cannot be
+    overridden on the command line (a name holding ``=``). The caller then runs nothing,
+    because a command that could not be switched off is a command that might run.
+    """
+    completed = _run(
+        root,
+        ("config", "--null", "--name-only", "--get-regexp", r"^filter\."),
+        timeout=15,
+        text=True,
+    )
+    if completed is None:
+        return None
+    if completed.returncode == 1 and not completed.stdout:
+        return ()  # no filter configured anywhere
+    if completed.returncode != 0:
+        return None
+
+    names: set[str] = set()
+    for key in completed.stdout.split("\0"):
+        if not key:
+            continue
+        section, _, rest = key.partition(".")
+        name, _, variable = rest.rpartition(".")
+        if section != "filter" or not name or variable not in (*_FILTER_COMMANDS, "required"):
+            continue
+        if "=" in name:
+            return None
+        names.add(name)
+
+    overrides: list[str] = []
+    for name in sorted(names):
+        for variable in _FILTER_COMMANDS:
+            overrides += ["-c", f"filter.{name}.{variable}="]
+        overrides += ["-c", f"filter.{name}.required=false"]
+    return tuple(overrides)
+
+
 def _git_output(root: Path, *args: str) -> str | None:
     """Raw stdout of a git command, or None when it could not run or failed.
 
     Decoded as UTF-8 with ``surrogateescape``, the same way :func:`tracked_files` decodes
     its paths: git emits path bytes, and the console's code page would turn a non-ASCII
     folder or file name into a path that does not exist, or fail on it outright.
+
+    Run with :data:`_SAFE_OPTIONS` and :func:`_filter_overrides`, so that nothing the
+    scanned repository's configuration names is executed.
     """
-    try:
-        completed = subprocess.run(
-            ["git", *args],
-            cwd=root,
-            capture_output=True,
-            text=True,
-            encoding="utf-8",
-            errors="surrogateescape",
-            check=False,
-            timeout=15,
-        )
-    except (OSError, subprocess.SubprocessError):
+    overrides = _filter_overrides(root)
+    if overrides is None:
         return None
-    if completed.returncode != 0:
+    completed = _run(root, (*overrides, *args), timeout=15, text=True)
+    if completed is None or completed.returncode != 0:
         return None
     return completed.stdout
 
@@ -83,17 +162,11 @@ def tracked_files(root: Path) -> tuple[str, ...] | None:
     them with whatever the console's code page happens to be turns a file with a
     non-ASCII name into a path that does not exist.
     """
-    try:
-        completed = subprocess.run(
-            ["git", "ls-files", "-z"],
-            cwd=root,
-            capture_output=True,
-            check=False,
-            timeout=120,
-        )
-    except (OSError, subprocess.SubprocessError):
+    overrides = _filter_overrides(root)
+    if overrides is None:
         return None
-    if completed.returncode != 0:
+    completed = _run(root, (*overrides, "ls-files", "-z"), timeout=120, text=False)
+    if completed is None or completed.returncode != 0:
         return None
     raw = completed.stdout.decode("utf-8", errors="surrogateescape")
     return tuple(entry for entry in raw.split("\0") if entry)
