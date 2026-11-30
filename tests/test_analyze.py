@@ -476,6 +476,41 @@ def test_an_unclaimed_interpreter_keeps_the_file_unclaimed(
     assert report.unclaimed_extensions["(no extension)"] == 1
 
 
+def test_an_env_option_that_takes_a_value_does_not_become_the_interpreter(
+    tmp_path: Path, with_test_adapters: None
+) -> None:
+    """``env -u NAME`` and ``env -C DIR`` take the next word. It is not the program."""
+    write_repo(
+        tmp_path,
+        {
+            "tools/unset": "#!/usr/bin/env -u HOME flowrun\nsummary: ran\n",
+            "tools/chdir": "#!/usr/bin/env -C /srv flowrun\nsummary: ran\n",
+        },
+    )
+    report = build_report(load_config(tmp_path))
+    assert report.file("tools/unset").adapter == "flow"
+    assert report.file("tools/chdir").adapter == "flow"
+
+
+def test_a_first_line_longer_than_the_probe_is_not_guessed_at(
+    tmp_path: Path, with_test_adapters: None
+) -> None:
+    """The probe reads 256 bytes. A name cut there is not the name the file asks for."""
+    write_repo(
+        tmp_path,
+        {"tools/long": "#!/usr/bin/env A=" + "x" * 300 + " flowrun\nsummary: ran\n"},
+    )
+    report = build_report(load_config(tmp_path))
+    record = report.file("tools/long")
+    assert record is not None
+    assert record.status is Status.UNCLAIMED
+    assert record.reason == (
+        "the first line is longer than 256 bytes, so the interpreter it names was not "
+        "read; no adapter claims '(no extension)'"
+    )
+    assert report.coverage.holds
+
+
 def test_an_extensionless_file_without_a_first_line_is_unclaimed_as_before(
     tmp_path: Path, with_test_adapters: None
 ) -> None:

@@ -53,6 +53,7 @@ from .registry import (
     SHEBANG_PROBE_BYTES,
     AdapterSet,
     build_adapter_set,
+    first_line_is_cut,
     interpreter_of,
 )
 from .scan import SelectionResult, discover_repository_files, effective_exclude, select_files
@@ -218,6 +219,11 @@ def analyze_file(
                 )
             else:
                 interpreter = interpreter_of(head)
+                if first_line_is_cut(head):
+                    reason = (
+                        f"the first line is longer than {SHEBANG_PROBE_BYTES} bytes, so the "
+                        f"interpreter it names was not read; {reason}"
+                    )
                 if interpreter is not None:
                     adapter = adapter_set.for_interpreter(interpreter)
                     if adapter is None:
