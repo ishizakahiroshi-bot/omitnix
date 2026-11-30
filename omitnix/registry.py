@@ -135,11 +135,20 @@ SHEBANG_PROBE_BYTES = 256
 #: env options whose value is the next word: ``env -u NAME``, ``env -C DIR``,
 #: ``env -P PATH``, GNU env's ``-a NAME``, and BSD env's ``-L USER`` / ``-U USER``.
 #: Short options may be grouped (``-iu NAME``) or carry their value attached
-#: (``-uHOME``); a long option may carry it after ``=``. ``-S`` is not here: its value is
-#: the rest of the line, split into words, and the first of those that is not an option
-#: or an assignment is still the program.
+#: (``-uHOME``); a long option may carry it after ``=``, and, as GNU getopt allows, may be
+#: shortened to any prefix (``--chd``) -- no other GNU env option starts with ``u``,
+#: ``c`` or ``a``, so every prefix of these is unambiguous. ``-S`` is not here: its value
+#: is the rest of the line, split into words, and the first of those that is not an
+#: option or an assignment is still the program.
 _ENV_SHORT_WITH_VALUE = frozenset("uCPaLU")
 _ENV_LONG_WITH_VALUE = frozenset({"--unset", "--chdir", "--argv0"})
+
+
+def _env_long_takes_next_word(word: str) -> bool:
+    """Whether the long option ``word`` takes the next word as its value."""
+    if "=" in word or len(word) < 3:  # value attached, or the bare ``--``
+        return False
+    return any(option.startswith(word) for option in _ENV_LONG_WITH_VALUE)
 
 
 def first_line_is_cut(head: bytes) -> bool:
@@ -165,7 +174,7 @@ def _env_program(words: list[str]) -> str:
             takes_value = False
             continue
         if word.startswith("--"):
-            takes_value = word in _ENV_LONG_WITH_VALUE
+            takes_value = _env_long_takes_next_word(word)
             continue
         if word.startswith("-"):
             letters = word[1:]

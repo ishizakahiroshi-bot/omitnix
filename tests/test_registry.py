@@ -135,6 +135,13 @@ def test_bad_adapter_fixture_is_discoverable() -> None:
         (b"#!/usr/bin/env -L someone php\n", "php"),
         (b"#!/usr/bin/env -U someone php\n", "php"),
         (b"#!/usr/bin/env -S -u HOME php -d x=1\n", "php"),
+        # GNU env takes an unambiguous abbreviation of a long option the same way.
+        (b"#!/usr/bin/env --chd /srv php\n", "php"),
+        (b"#!/usr/bin/env --unse HOME php\n", "php"),
+        (b"#!/usr/bin/env --u HOME php\n", "php"),
+        (b"#!/usr/bin/env --arg name php\n", "php"),
+        (b"#!/usr/bin/env --unse=HOME php\n", "php"),
+        (b"#!/usr/bin/env -- php\n", "php"),
         # A first line longer than the probe: the name may be cut, so none is guessed.
         (b"#!/usr/bin/env A=" + b"x" * 300 + b" php\n", None),
         (b"#!/usr/bin/env A=1 " + b"p" * 300, None),

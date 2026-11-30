@@ -87,8 +87,10 @@ and the project follows [semantic versioning](https://semver.org/spec/v2.0.0.htm
   `--check` reports it out of date until it is regenerated.
 - A file with no extension whose first line passes `env` an option that
   takes a value (`#!/usr/bin/env -u HOME php`, `-C DIR`, `-P PATH`,
-  `--unset NAME`, `--chdir DIR`) is now claimed by the program after it
-  instead of counting as `unclaimed` under the option's value. A first line
+  `-a NAME`, `-L USER`, `-U USER`, `--unset NAME`, `--chdir DIR`,
+  `--argv0 NAME`, or a shortened `--chd DIR`) is now claimed by the program
+  after it instead of counting as `unclaimed` under the option's value. A
+  first line
   longer than the 256 bytes read to find the interpreter no longer has a
   cut-off word taken for one; it stays `unclaimed` and says why.
 - `--files` now names, on standard error, each requested path that is not a
