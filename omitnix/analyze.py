@@ -404,7 +404,7 @@ def build_report(
 
     schema_tables: frozenset[str] = frozenset()
     if config.schema_snapshot:
-        schema_tables = load_schema_tables(config.root / config.schema_snapshot)
+        schema_tables = load_schema_tables(config.root, config.schema_snapshot)
 
     partial = files is not None
     discovery_note = ""

@@ -620,7 +620,7 @@ def run_repository(
         discovery: RepoDiscovery = discover_repository_files(config, tracked_only=tracked_only)
         schema_tables: frozenset[str] = frozenset()
         if config.schema_snapshot:
-            schema_tables = load_schema_tables(config.root / config.schema_snapshot)
+            schema_tables = load_schema_tables(config.root, config.schema_snapshot)
 
         # Every worker is held to the whole repository's selection, not to its own slice.
         # A batch is a scheduling detail; what an adapter may reach is not.

@@ -209,6 +209,22 @@ def _parse_gate_exemptions(raw: Any, config_path: Path) -> tuple[GateExemption, 
     return tuple(exemptions)
 
 
+def _is_inside_relative(value: str) -> bool:
+    """Whether a path from the configuration stays inside the repository, by its text.
+
+    Read with both POSIX and Windows rules whatever the machine, because the file is
+    shared between them: an absolute path, a drive (``C:`` or ``C:x``), a path rooted
+    without a drive (``\\x``, which Windows reads from the root of the current drive), or
+    a ``..`` component in either spelling is refused.
+    """
+    parts = value.replace("\\", "/").split("/")
+    return not (
+        PurePosixPath(value).is_absolute()
+        or PureWindowsPath(value).anchor
+        or ".." in parts
+    )
+
+
 def find_config_file(root: Path) -> Path | None:
     for name in CONFIG_FILENAMES:
         candidate = root / name
@@ -294,17 +310,19 @@ def load_config(root: Path, config_path: Path | None = None) -> Config:
             f"{config_path}: 'schema_snapshot' must be a path on this machine, "
             "not a network path"
         )
+    # A local path outside the repository is refused too, for the same reason: the
+    # setting may only name a file of the repository it belongs to. A link inside the
+    # repository that leads out of it is refused when the snapshot is opened
+    # (omitnix.schema), because that cannot be told from the text of the setting.
+    if schema_snapshot is not None and not _is_inside_relative(schema_snapshot):
+        raise ConfigError(
+            f"{config_path}: 'schema_snapshot' must be a relative path inside the repository"
+        )
 
     output_dir = raw.get("output_dir", DEFAULT_OUTPUT_DIR)
     if not isinstance(output_dir, str) or not output_dir:
         raise ConfigError(f"{config_path}: 'output_dir' must be a non-empty string")
-    parts = output_dir.replace("\\", "/").split("/")
-    if (
-        PurePosixPath(output_dir).is_absolute()
-        or PureWindowsPath(output_dir).is_absolute()
-        or PureWindowsPath(output_dir).drive
-        or ".." in parts
-    ):
+    if not _is_inside_relative(output_dir):
         raise ConfigError(
             f"{config_path}: 'output_dir' must be a relative path inside the repository"
         )

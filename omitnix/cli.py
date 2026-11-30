@@ -325,7 +325,7 @@ def _run_print(args: argparse.Namespace, out, err) -> int:
     adapter_set = build_adapter_set(config.adapters)
     schema_tables = frozenset()
     if config.schema_snapshot:
-        schema_tables = load_schema_tables(config.root / config.schema_snapshot)
+        schema_tables = load_schema_tables(config.root, config.schema_snapshot)
 
     candidate = Path(args.print_path)
     absolute = candidate if candidate.is_absolute() else config.root / candidate

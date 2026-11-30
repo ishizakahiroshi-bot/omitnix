@@ -20,11 +20,16 @@ and the project follows [semantic versioning](https://semver.org/spec/v2.0.0.htm
   reaches new executable scripts it used to pass over, and may refuse or
   record as `unknown` a shebang file it never claimed before. Regenerating
   is one `omitnix` run.
-- `schema_snapshot` in `.omitnix.yaml` may no longer name a network path
-  (`//host/share/...` or `\\host\share\...`). The setting comes from the
-  repository being scanned, and opening such a path connects to that host
-  before anything can be checked. A path on the local machine, relative or
-  not, is read as before.
+- `schema_snapshot` in `.omitnix.yaml` must now name a file inside the
+  repository. A network path (`//host/share/...` or `\\host\share\...`), an
+  absolute path, a drive (`C:...`), a path rooted without a drive (`\x`)
+  and a `..` component are configuration errors (exit 2), and so is a
+  committed symbolic link or junction on the way to the snapshot that leads
+  out of the repository; the link is read as text and not followed. The
+  setting comes from the repository being scanned, so it may only name that
+  repository's own files. A snapshot kept outside the repository has to be
+  copied into it. `output_dir` now refuses a path rooted without a drive as
+  well.
 - git is now called with the commands a repository's own git configuration
   can name switched off: the fsmonitor hook, every other hook, the signature
   program of `git log`, and content filters (`filter.<name>.clean`,

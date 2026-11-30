@@ -446,6 +446,139 @@ def test_an_unreadable_schema_snapshot_is_a_config_error(
         build_report(load_config(tmp_path))
 
 
+SNAPSHOT_JSON = '{"tables": [{"name": "orders"}, {"name": "audit_log"}]}'
+
+
+def _snapshot_repo(root: Path, snapshot: str) -> None:
+    write_repo(
+        root,
+        {
+            ".omitnix.yaml": CONFIG_YAML + f"schema_snapshot: {snapshot}\n",
+            "api/orders_list.flow": ORDERS_FLOW,
+        },
+    )
+
+
+def _symlink(link: Path, target: str | Path, *, directory: bool = False) -> None:
+    link.parent.mkdir(parents=True, exist_ok=True)
+    try:
+        os.symlink(target, link, target_is_directory=directory)
+    except (OSError, NotImplementedError):
+        pytest.skip("symbolic links are not available here")
+
+
+def _no_access_to(monkeypatch: pytest.MonkeyPatch, marker: str) -> None:
+    """Fail the test if anything stats, resolves or opens a path containing ``marker``.
+
+    Following a link is what makes the connection to a network share, so it is the
+    following itself that must not happen -- not only the read that comes after it.
+    """
+    real_stat, real_open = os.stat, Path.open
+    real_realpath = os.path.realpath
+
+    def guard(path: object) -> None:
+        if marker in os.fspath(path).replace("\\", "/"):  # type: ignore[arg-type]
+            raise AssertionError(f"accessed {path}")
+
+    def stat(path, *args, **kwargs):  # type: ignore[no-untyped-def]
+        guard(path)
+        return real_stat(path, *args, **kwargs)
+
+    def realpath(path, *args, **kwargs):  # type: ignore[no-untyped-def]
+        guard(path)
+        return real_realpath(path, *args, **kwargs)
+
+    def open_(self, *args, **kwargs):  # type: ignore[no-untyped-def]
+        guard(self)
+        return real_open(self, *args, **kwargs)
+
+    monkeypatch.setattr(os, "stat", stat)
+    monkeypatch.setattr(os.path, "realpath", realpath)
+    monkeypatch.setattr(Path, "open", open_)
+
+
+def test_a_snapshot_link_leaving_the_repository_is_refused(
+    tmp_path: Path, with_test_adapters: None
+) -> None:
+    root = tmp_path / "repo"
+    outside = tmp_path / "elsewhere" / "schema.json"
+    outside.parent.mkdir(parents=True)
+    outside.write_text(SNAPSHOT_JSON, encoding="utf-8")
+    _snapshot_repo(root, "schema.json")
+    _symlink(root / "schema.json", outside)
+
+    with pytest.raises(ConfigError, match="outside the repository"):
+        build_report(load_config(root))
+
+
+def test_a_snapshot_link_with_a_relative_target_leaving_the_repository_is_refused(
+    tmp_path: Path, with_test_adapters: None
+) -> None:
+    root = tmp_path / "repo"
+    outside = tmp_path / "elsewhere" / "schema.json"
+    outside.parent.mkdir(parents=True)
+    outside.write_text(SNAPSHOT_JSON, encoding="utf-8")
+    _snapshot_repo(root, "db/schema.json")
+    _symlink(root / "db", Path("..") / "elsewhere", directory=True)
+
+    with pytest.raises(ConfigError, match="outside the repository"):
+        build_report(load_config(root))
+
+
+def test_a_snapshot_link_to_a_network_path_is_refused_without_following_it(
+    tmp_path: Path, with_test_adapters: None, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    root = tmp_path / "repo"
+    _snapshot_repo(root, "schema.json")
+    _symlink(root / "schema.json", "//files.example.invalid/share/schema.json")
+    config = load_config(root)
+    _no_access_to(monkeypatch, "files.example.invalid")
+
+    with pytest.raises(ConfigError, match="outside the repository"):
+        build_report(config)
+
+
+@pytest.mark.skipif(os.name != "nt", reason="directory junctions are a Windows feature")
+def test_a_snapshot_behind_a_junction_leaving_the_repository_is_refused(
+    tmp_path: Path, with_test_adapters: None
+) -> None:
+    import _winapi  # type: ignore[import-not-found]
+
+    root = tmp_path / "repo"
+    outside = tmp_path / "elsewhere"
+    outside.mkdir()
+    (outside / "schema.json").write_text(SNAPSHOT_JSON, encoding="utf-8")
+    _snapshot_repo(root, "db/schema.json")
+    _winapi.CreateJunction(str(outside), str(root / "db"))
+
+    with pytest.raises(ConfigError, match="outside the repository"):
+        build_report(load_config(root))
+
+
+def test_a_snapshot_link_that_stays_inside_the_repository_is_read(
+    tmp_path: Path, with_test_adapters: None
+) -> None:
+    root = tmp_path / "repo"
+    _snapshot_repo(root, "schema.json")
+    (root / "db").mkdir()
+    (root / "db" / "schema.json").write_text(SNAPSHOT_JSON, encoding="utf-8")
+    _symlink(root / "schema.json", Path("db") / "schema.json")
+
+    report = build_report(load_config(root))
+    assert {"orders", "audit_log"} <= {table.name for table in report.tables}
+
+
+def test_a_snapshot_that_is_a_directory_is_not_found(
+    tmp_path: Path, with_test_adapters: None
+) -> None:
+    root = tmp_path / "repo"
+    _snapshot_repo(root, "db")
+    (root / "db").mkdir()
+
+    with pytest.raises(ConfigError, match="schema_snapshot not found"):
+        build_report(load_config(root))
+
+
 def test_partial_run_covers_only_the_given_files(tmp_path: Path, with_test_adapters: None) -> None:
     config = sample_repo(tmp_path)
     report = build_report(config, files=["api/orders_list.flow", "vendor/library/ignored.flow"])
