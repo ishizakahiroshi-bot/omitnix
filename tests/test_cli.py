@@ -479,6 +479,15 @@ def test_a_requested_path_that_was_not_found_is_named(
     assert code == EXIT_OK
 
 
+def test_configuration_nested_too_deep_is_reported_not_raised(
+    tmp_path: Path, with_test_adapters: None
+) -> None:
+    write_repo(tmp_path, {".omitnix.yaml": "include: " + "[" * 5_000 + "]" * 5_000 + "\n"})
+    code, _, err = run(["--root", str(tmp_path), "--check", "--all-files"])
+    assert code == EXIT_ERROR
+    assert "nested deeper" in err
+
+
 def test_bad_configuration_is_reported_not_raised(tmp_path: Path, with_test_adapters: None) -> None:
     write_repo(tmp_path, {".omitnix.yaml": "excludes: []\n"})
     code, _, err = run(["--root", str(tmp_path)])

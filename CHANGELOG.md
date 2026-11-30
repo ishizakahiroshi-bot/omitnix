@@ -52,9 +52,9 @@ and the project follows [semantic versioning](https://semver.org/spec/v2.0.0.htm
   before `index.json` is written; the name is kept as a JSON escape that
   reads back to the same name.
 - A `.omitnix.yaml` that is not UTF-8 (for example saved as UTF-16 by a
-  Windows shell) or that has a key YAML reads as a number or a boolean
-  (`1:`, `on:`) is now a configuration error (exit 2) instead of a
-  traceback. In `--workspace` and `--workspace --status`, it is reported
+  Windows shell), that has a key YAML reads as a number or a boolean
+  (`1:`, `on:`), or that is nested deeper than the YAML reader can follow
+  is now a configuration error (exit 2) instead of a traceback. In `--workspace` and `--workspace --status`, it is reported
   for that repository and the others still run.
 - A `schema_snapshot` that is not UTF-8 or is nested deeper than the JSON
   reader can follow is now a configuration error naming the file, instead

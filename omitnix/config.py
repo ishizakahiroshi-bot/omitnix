@@ -247,6 +247,8 @@ def load_config(root: Path, config_path: Path | None = None) -> Config:
         raw = yaml.safe_load(text)
     except yaml.YAMLError as exc:
         raise ConfigError(f"{config_path}: invalid YAML: {exc}") from exc
+    except RecursionError as exc:
+        raise ConfigError(f"{config_path}: nested deeper than can be read") from exc
     if raw is None:
         raw = {}
     if not isinstance(raw, dict):

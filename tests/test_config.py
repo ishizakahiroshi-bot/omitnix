@@ -66,6 +66,24 @@ def test_a_configuration_that_is_not_utf8_is_a_configuration_error(
 @pytest.mark.parametrize(
     "text",
     [
+        "include: " + "[" * 5_000 + "]" * 5_000 + "\n",
+        "include:\n  " + "- " * 3_000 + "x\n",
+    ],
+    ids=["flow", "block"],
+)
+def test_a_configuration_nested_too_deep_is_a_configuration_error(
+    tmp_path: Path, text: str
+) -> None:
+    """Nesting deeper than the YAML reader can follow is a broken file, reported like
+    any other -- never a RecursionError that ends the run with a traceback."""
+    write_repo(tmp_path, {".omitnix.yaml": text})
+    with pytest.raises(ConfigError, match="nested deeper"):
+        load_config(tmp_path)
+
+
+@pytest.mark.parametrize(
+    "text",
+    [
         "1: x\n",
         "1: x\nother: y\n",
         "on: x\n",
