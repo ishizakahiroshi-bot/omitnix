@@ -28,7 +28,7 @@ pip install --upgrade "omitnix[all]"   # 更新するとき
 - ファイル単位の索引（機能概要・認証・認可の確認・読むテーブル・書くテーブル）
 - テーブルから、それを触っているファイルへの逆引き
 
-データベースには接続しません。スキーマが要るときは、別のツールが出力した JSON を読みます。
+データベースには接続しません。スキーマが要るときは、別のツールが出力した JSON を読みます。その JSON（`.omitnix.yaml` の `schema_snapshot`）はリポジトリの中のファイルでなければならず、外へ出るパスやリンクは設定の誤りになります。
 
 以前は同じ事実を人が読む形にした `.omitnix/index.md` も書いていましたが、2026-09 に廃止しました。
 別のツール（[OpenWiki](https://github.com/langchain-ai/openwiki)）が `index.json` を読んで
@@ -148,6 +148,10 @@ Coverage: 202/255 analyzed, 8 unresolved, 0 unknown, 45 unclaimed
 }
 ```
 
+`dirty` が `true` / `false` になるのは、git が答えたときだけです。
+git が答えられなかったとき（失敗した・時間切れ・比べるコミットが無い）は `null` で、`false` と推測して書くことはありません。
+`index.json` を読む側は、ここで `null` を受け付ける必要があります。
+
 `--check` が 2 つの実行を比べるとき、`generated` の大半は比較から外れます。
 コミットと dirty 旗はコミットのたびに変わり、それは目録が古いかどうかとは無関係だからです。
 `tracked_only` だけは例外で、これは**発見が何という問いに答えたか**を記録しているので、
@@ -171,11 +175,15 @@ Coverage: 202/255 analyzed, 8 unresolved, 0 unknown, 45 unclaimed
 "table_gaps": {
   "files": ["api/orders_export.php"],
   "unresolved_count": 1,
+  "unknown_count": 0,
   "note": "1 statement in 1 file could not be read, so the table list may be incomplete: ..."
 }
 ```
 
-すべての文が読めた実行では `note` は空、`unresolved_count` は `0` です。
+`unknown_count` は、アダプタがテーブルを報告するのに、ファイルごと読めなかった（状態 `unknown` の）ファイルの数です。
+中身を何も読めていないので、そこにしか出てこないテーブルも一覧から抜けます。
+数えた文が無いので `files` には入りません。名前と理由は各ファイルの記録にあります。
+そうしたファイルの文がすべて読めた実行では `note` は空、2 つの件数は `0` です。
 同じ文は標準エラーにも出ます。テーブル一覧は、ファイル記録を開かない人が引用する側の半分だからです。
 
 これは 2026-09-11 に、実際のリポジトリへツールを向けて見つかりました。

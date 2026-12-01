@@ -132,6 +132,65 @@ def _extension_of(path: str) -> str:
 #: analysis it decides whether to run.
 SHEBANG_PROBE_BYTES = 256
 
+#: env options whose value is the next word: ``env -u NAME``, ``env -C DIR``,
+#: ``env -P PATH``, GNU env's ``-a NAME``, and BSD env's ``-L USER`` / ``-U USER``.
+#: Short options may be grouped (``-iu NAME``) or carry their value attached
+#: (``-uHOME``); a long option may carry it after ``=``, and, as GNU getopt allows, may be
+#: shortened to any prefix (``--chd``) -- no other GNU env option starts with ``u``,
+#: ``c`` or ``a``, so every prefix of these is unambiguous. ``-S`` is not here: its value
+#: is the rest of the line, split into words, and the first of those that is not an
+#: option or an assignment is still the program.
+_ENV_SHORT_WITH_VALUE = frozenset("uCPaLU")
+_ENV_LONG_WITH_VALUE = frozenset({"--unset", "--chdir", "--argv0"})
+
+
+def _env_long_takes_next_word(word: str) -> bool:
+    """Whether the long option ``word`` takes the next word as its value."""
+    if "=" in word or len(word) < 3:  # value attached, or the bare ``--``
+        return False
+    return any(option.startswith(word) for option in _ENV_LONG_WITH_VALUE)
+
+
+def first_line_is_cut(head: bytes) -> bool:
+    """Whether ``head`` is a ``#!`` line the probe cut before it ended.
+
+    A name cut off at :data:`SHEBANG_PROBE_BYTES` is not the name the file asks for, so
+    it must not be used to choose an adapter. A file that ends within the probe without a
+    newline is not cut -- unless it is exactly the probe's length, which cannot be told
+    apart from a longer one and is treated the same way.
+    """
+    return (
+        head.startswith(b"#!")
+        and len(head) >= SHEBANG_PROBE_BYTES
+        and b"\n" not in head
+    )
+
+
+def _env_program(words: list[str]) -> str:
+    """The program ``env`` is asked to run, from the words after ``env``."""
+    takes_value = False
+    for word in words:
+        if takes_value:
+            takes_value = False
+            continue
+        if word.startswith("--"):
+            takes_value = _env_long_takes_next_word(word)
+            continue
+        if word.startswith("-"):
+            letters = word[1:]
+            for position, letter in enumerate(letters):
+                if letter == "S":
+                    break
+                if letter in _ENV_SHORT_WITH_VALUE:
+                    # The value is the rest of this word, or the next word if none is left.
+                    takes_value = position == len(letters) - 1
+                    break
+            continue
+        if "=" in word:
+            continue
+        return word.rsplit("/", 1)[-1].lower()
+    return ""
+
 
 def interpreter_of(head: bytes) -> str | None:
     """The interpreter a file's first line asks for, normalised, or ``None``.
@@ -142,13 +201,16 @@ def interpreter_of(head: bytes) -> str | None:
     all -- including a BOM placed before it, which an OS would not execute either --
     as is a first line that is not UTF-8.
 
-    ``#!/usr/bin/env php`` looks past ``env`` and skips option words and
-    ``NAME=value`` assignments, because the name that matters is the program env is
-    asked to run. Trailing digits and dots are stripped (``php8.2`` -> ``php``,
-    ``python3.11`` -> ``python``) so a versioned interpreter still routes to the
-    adapter for the language.
+    ``#!/usr/bin/env php`` looks past ``env`` and skips option words, the value of an
+    option that takes one (``-u NAME``, ``-C DIR``, ``-P PATH``) and ``NAME=value``
+    assignments, because the name that matters is the program env is asked to run.
+    Trailing digits and dots are stripped (``php8.2`` -> ``php``, ``python3.11`` ->
+    ``python``) so a versioned interpreter still routes to the adapter for the language.
+
+    A first line longer than the probe is no interpreter either (see
+    :func:`first_line_is_cut`): the word it would pick may be cut short.
     """
-    if not head.startswith(b"#!"):
+    if not head.startswith(b"#!") or first_line_is_cut(head):
         return None
     line = head.split(b"\n", 1)[0].rstrip(b"\r")
     try:
@@ -160,14 +222,7 @@ def interpreter_of(head: bytes) -> str | None:
 
     name = words[0].rsplit("/", 1)[-1].lower()
     if name == "env":
-        name = next(
-            (
-                word.rsplit("/", 1)[-1].lower()
-                for word in words[1:]
-                if not word.startswith("-") and "=" not in word
-            ),
-            "",
-        )
+        name = _env_program(words[1:])
     return name.rstrip("0123456789.") or None
 
 

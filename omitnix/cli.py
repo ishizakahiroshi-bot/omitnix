@@ -45,8 +45,8 @@ from .globs import normalize
 from .model import Status
 from .output import write_document
 from .registry import build_adapter_set
-from .render import payload_for_check, render_json, to_payload
-from .scan import discover_files
+from .render import payload_for_check, render_json, stored_index_problem, to_payload
+from .scan import discover_files, select_files
 from .schema import load_schema_tables
 from .workspace import (
     WORKSPACE_OUTPUT_DIR,
@@ -325,7 +325,7 @@ def _run_print(args: argparse.Namespace, out, err) -> int:
     adapter_set = build_adapter_set(config.adapters)
     schema_tables = frozenset()
     if config.schema_snapshot:
-        schema_tables = load_schema_tables(config.root / config.schema_snapshot)
+        schema_tables = load_schema_tables(config.root, config.schema_snapshot)
 
     candidate = Path(args.print_path)
     absolute = candidate if candidate.is_absolute() else config.root / candidate
@@ -589,12 +589,20 @@ def _run_check(report, config, out, err) -> int:
     else:
         try:
             stored = json.loads(json_path.read_text(encoding="utf-8"))
-        except (OSError, json.JSONDecodeError) as exc:
+        # ValueError covers both broken JSON and a file that is not UTF-8 text;
+        # RecursionError is JSON nested deeper than the reader can follow.
+        except (OSError, ValueError, RecursionError) as exc:
             differences.append(f"{json_path} could not be read: {exc}")
         else:
-            stored_payload = payload_for_check(stored)
-            if stored_payload != fresh_payload:
-                differences.extend(_describe_json_difference(stored_payload, fresh_payload))
+            problem = stored_index_problem(stored)
+            if problem is not None:
+                differences.append(f"{json_path} could not be read: {problem}")
+            else:
+                stored_payload = payload_for_check(stored)
+                if stored_payload != fresh_payload:
+                    differences.extend(
+                        _describe_json_difference(stored_payload, fresh_payload)
+                    )
 
     if differences:
         print("omitnix: generated document is out of date", file=err)
@@ -693,6 +701,10 @@ def main(argv: list[str] | None = None, out=None, err=None) -> int:
         config = load_config(args.root, args.config)
         if args.gate:
             return _run_gate(args, config, out, err)
+        # A requested path that is not a file under the root never reaches the analysis,
+        # so the report cannot count it. Named here, as --gate names it, so a hook handing
+        # over the wrong paths does not finish green having analyzed nothing.
+        missing = select_files(config, args.files).missing if args.files else ()
         report = build_report(config, files=args.files, tracked_only=not args.all_files)
     except OmitnixError as exc:
         print(f"omitnix: {exc}", file=err)
@@ -711,6 +723,8 @@ def main(argv: list[str] | None = None, out=None, err=None) -> int:
         print(f"omitnix: {report.table_gaps.note}", file=err)
 
     if args.files:
+        for path in missing:
+            print(f"omitnix: no such file under {config.root}: {path}", file=err)
         selection_note = report.coverage.skipped_by_config
         if selection_note:
             print(

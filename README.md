@@ -28,7 +28,7 @@ pip install --upgrade "omitnix[all]"   # later, to update
 - a per-file index (summary, authentication, authorization check, tables read, tables written)
 - a reverse index from database tables back to the files that touch them
 
-It never connects to a database. Schema information, when used, is read from a JSON snapshot produced by another tool.
+It never connects to a database. Schema information, when used, is read from a JSON snapshot produced by another tool. The snapshot (`schema_snapshot` in `.omitnix.yaml`) must be a file inside the repository; a path or a link leading out of it is a configuration error.
 
 There used to be a second, human-readable rendering of the same facts, `.omitnix/index.md`. It was removed (2026-09) once a second tool ([OpenWiki](https://github.com/langchain-ai/openwiki)) started reading `index.json` and writing the readable document itself: two renderers of one set of facts drift out of sync, and on a real repository the flat Markdown table had grown to 3,538 rows that nobody opened. `omitnix` now writes the evidence; the document a person reads is somebody else's job.
 
@@ -112,6 +112,8 @@ Coverage: 202/255 analyzed, 8 unresolved, 0 unknown, 45 unclaimed
 }
 ```
 
+`dirty` is `true` or `false` only when git said so. It is `null` when git could not say — it failed or timed out, or there is no commit to compare with — never a guess of `false`. A reader of `index.json` has to accept `null` there.
+
 Most of `generated` is excluded when `--check` compares two runs — see [Usage](#usage) — because the commit and dirty flag differ on every commit for reasons that have nothing to do with whether the inventory is stale. `tracked_only` is the exception: it says which question discovery answered, and two runs that answered different questions must not compare equal (see [What it looks at by default](#what-it-looks-at-by-default)).
 
 And it never says "unused". It says: no static reference was observed by this analyzer at this commit.
@@ -127,11 +129,12 @@ A table's `read_by` and `written_by` are what was *legible*, not what the reposi
 "table_gaps": {
   "files": ["api/orders_export.php"],
   "unresolved_count": 1,
+  "unknown_count": 0,
   "note": "1 statement in 1 file could not be read, so the table list may be incomplete: ..."
 }
 ```
 
-`note` is empty and `unresolved_count` is `0` on a run where every statement was read. The same sentence is printed on stderr, because the table list is the half of the output people quote without opening the file records. This was found by pointing the tool at a real repository on 2026-09-11: a single full-text search clause sqlglot could not parse was the only place one table was read, and the reverse index said nothing read it.
+`unknown_count` counts the files that could not be read at all (status `unknown`) although their adapter reports tables: nothing in them was read, so a table mentioned only there is missing too. They are not in `files`, because they hold no statement that was counted; each one is in the file records with its reason. `note` is empty and both counts are `0` on a run where every statement of every such file was read. The same sentence is printed on stderr, because the table list is the half of the output people quote without opening the file records. This was found by pointing the tool at a real repository on 2026-09-11: a single full-text search clause sqlglot could not parse was the only place one table was read, and the reverse index said nothing read it.
 
 ### The five states behind every field
 

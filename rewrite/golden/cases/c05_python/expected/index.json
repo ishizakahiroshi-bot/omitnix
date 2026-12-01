@@ -3,7 +3,7 @@
   "generated": {
     "commit": "1a088b9bb11bc8b5ce15e973e074ec147d2ed44b",
     "dirty": false,
-    "tool": "omitnix 0.1.3",
+    "tool": "omitnix 0.1.4",
     "partial": false,
     "adapters": [
       {
@@ -484,6 +484,7 @@
       "src/legacy_report.py"
     ],
     "unresolved_count": 6,
-    "note": "6 statements in 3 files could not be read, so the table list may be incomplete: a table mentioned only there is missing from it entirely, and a table that is listed may be touched in more places than it names."
+    "unknown_count": 1,
+    "note": "6 statements in 3 files could not be read and 1 file that may read or write tables could not be read at all, so the table list may be incomplete: a table mentioned only there is missing from it entirely, and a table that is listed may be touched in more places than it names."
   }
 }

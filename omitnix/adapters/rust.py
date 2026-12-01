@@ -22,6 +22,7 @@ The Rust syntax lives in ``omitnix/queries/rust.scm``, not here.
 
 from __future__ import annotations
 
+import bisect
 import re
 from typing import Any
 
@@ -34,13 +35,16 @@ from ._extract import (
     apply,
     check_against_schema,
     looks_like_sql,
+    node_key,
     operator_of,
+    outermost,
     sql_candidates,
     sql_text,
     summary_from_leading_comments,
+    unread_candidates,
     value_of,
 )
-from ._sql import read_sql
+from ._sql import attach_holes, read_sql
 from ._treesitter import GrammarUnavailable, Parsed, load_grammar, text_of
 from .base import Adapter, AnalysisRequest, AnalysisResult
 
@@ -127,21 +131,20 @@ _HEADER_TYPES = frozenset(
 )
 
 
-def _inside(node: Any, outers: tuple[Any, ...]) -> bool:
-    return any(
-        outer.start_byte <= node.start_byte and node.end_byte <= outer.end_byte
-        for outer in outers
-    )
+class _Spans:
+    """Nodes that do not overlap, asked whether another node lies inside one of them.
 
+    A binary search over their starts rather than a comparison with each: the question is
+    asked once per string in the file, and asking it of every span was quadratic.
+    """
 
-def _outermost(nodes: list[Any]) -> list[Any]:
-    ordered = sorted(nodes, key=lambda node: (node.start_byte, -node.end_byte))
-    kept: list[Any] = []
-    for node in ordered:
-        if _inside(node, tuple(kept)):
-            continue
-        kept.append(node)
-    return kept
+    def __init__(self, nodes: list[Any]) -> None:
+        self._nodes = outermost(nodes)
+        self._starts = [node.start_byte for node in self._nodes]
+
+    def cover(self, node: Any) -> bool:
+        index = bisect.bisect_right(self._starts, node.start_byte) - 1
+        return index >= 0 and node.end_byte <= self._nodes[index].end_byte
 
 
 def _unwrap_owned(node: Any) -> Any | None:
@@ -157,11 +160,20 @@ def _unwrap_owned(node: Any) -> Any | None:
     return function.child_by_field_name("value")
 
 
-def _added_text(node: Any) -> tuple[str, bool]:
-    """The text of a ``+`` chain, with each run-time piece replaced by a hole."""
+def _added_text(
+    node: Any, read: set[tuple[int, int, str]] | None = None
+) -> tuple[str, bool]:
+    """The text of a ``+`` chain, with each run-time piece replaced by a hole.
+
+    ``read``, when given, collects the nodes whose text went into the chain, the way
+    :func:`omitnix.adapters._extract.value_of` does: a string inside a piece that became
+    a hole was not read, and is a candidate of its own.
+    """
     if node.type in _STRING_NODES:
-        return value_of(node, SHAPE)
+        return value_of(node, SHAPE, read)
     if node.type == "binary_expression" and operator_of(node) == "+":
+        if read is not None:
+            read.add(node_key(node))
         parts: list[str] = []
         dynamic = False
         for name in ("left", "right"):
@@ -170,13 +182,13 @@ def _added_text(node: Any) -> tuple[str, bool]:
                 parts.append(SHAPE.hole)
                 dynamic = True
                 continue
-            text, hole = _added_text(child)
+            text, hole = _added_text(child, read)
             parts.append(text)
             dynamic = dynamic or hole
         return "".join(parts), dynamic
     inner = _unwrap_owned(node)
     if inner is not None:
-        return _added_text(inner)
+        return _added_text(inner, read)
     return SHAPE.hole, True
 
 
@@ -207,6 +219,7 @@ def _concat_text(macro: Any) -> tuple[str, bool]:
 
 def _absorb_text(text: str, dynamic: bool, findings: Findings) -> None:
     substituted, count = SHAPE.format_spec.subn(SHAPE.hole, text)
+    substituted = attach_holes(substituted)
     if count and SHAPE.format_is_assembly:
         dynamic = True
     if not looks_like_sql(substituted):
@@ -220,14 +233,22 @@ def _harvest(parsed: Parsed, findings: Findings) -> None:
         for row in parsed.paired("sql.concat", "sql.concat.name")
         if text_of(row["sql.concat.name"]) == "concat"
     ]
-    adds = _outermost(
-        [node for node in parsed.get("sql.add") if operator_of(node) == "+"]
+    in_a_concat = _Spans(concats)
+    # A chain inside another chain's hole -- ``1 + f(a + "SELECT ...")`` -- was not read
+    # by the outer one, so it is read on its own. The same goes for a string literal.
+    read: set[tuple[int, int, str]] = set()
+    adds = unread_candidates(
+        (
+            node
+            for node in parsed.get("sql.add")
+            if operator_of(node) == "+" and not in_a_concat.cover(node)
+        ),
+        _added_text,
+        read,
     )
-    adds = [node for node in adds if not _inside(node, tuple(concats))]
-    covered = tuple(concats) + tuple(adds)
 
     for node in sql_candidates(parsed, SHAPE):
-        if _inside(node, covered):
+        if node_key(node) in read or in_a_concat.cover(node):
             continue
         sql, dynamic = sql_text(node, SHAPE)
         if not looks_like_sql(sql):

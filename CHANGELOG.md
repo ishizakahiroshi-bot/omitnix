@@ -20,6 +20,121 @@ and the project follows [semantic versioning](https://semver.org/spec/v2.0.0.htm
   reaches new executable scripts it used to pass over, and may refuse or
   record as `unknown` a shebang file it never claimed before. Regenerating
   is one `omitnix` run.
+- `schema_snapshot` in `.omitnix.yaml` must now name a file inside the
+  repository. A network path (`//host/share/...` or `\\host\share\...`), an
+  absolute path, a drive (`C:...`), a path rooted without a drive (`\x`)
+  and a `..` component are configuration errors (exit 2), and so is a
+  committed symbolic link or junction on the way to the snapshot that leads
+  out of the repository; the link is read as text and not followed. The
+  setting comes from the repository being scanned, so it may only name that
+  repository's own files. A snapshot kept outside the repository has to be
+  copied into it. `output_dir` now refuses a path rooted without a drive as
+  well.
+- git is now called with the commands a repository's own git configuration
+  can name switched off: the fsmonitor hook, every other hook, the signature
+  program of `git log`, and content filters (`filter.<name>.clean`,
+  `smudge`, `process`). git is also told not to fetch the missing objects
+  of a partial clone, which would run the transport the configuration
+  names (`core.sshCommand`, for example); a git older than 2.44 cannot be
+  told so, and with it a partial clone is answered as unknown instead.
+  `git status` no longer looks inside the working tree of a submodule,
+  whose own configuration names filters of its own: a submodule checked
+  out at another commit than the recorded one still makes the working tree
+  dirty, but uncommitted edits inside a submodule no longer do. Scanning a
+  repository that is not your own, such as an unpacked archive with its
+  `.git`, no longer runs anything its configuration names. `git status`
+  also no longer writes the refreshed index back. A file normally cleaned
+  by a filter (Git LFS, for example) whose timestamp changed may now be
+  reported as a dirty working tree.
+- `table_gaps` in `index.json` (and per repository in `workspace.json`) has
+  a new `unknown_count`: the files that could not be read at all (`unknown`)
+  although their adapter reports tables. A table mentioned only in such a
+  file used to vanish from the table list with no note; the note now counts
+  these files as well, beside the unreadable statements. `files` and
+  `unresolved_count` keep their meaning. A committed `index.json` is stale
+  under `--check` until it is regenerated once.
+- `generated.dirty` in `index.json`, and `dirty` per repository in
+  `workspace.json`, is now `null` when git could not say whether the working
+  tree had changes (`git status` failed or timed out, or there is no commit).
+  It used to be `false`, which read as a clean working tree. A tool reading
+  these documents has to accept `null` there. `--check` does not compare
+  `dirty`, so a committed `index.json` is not made stale by this.
+- A PHP `require` / `include` whose path differs from the repository's file
+  only in letter case (`LIB/DB.PHP` for `lib/db.php`) is no longer followed
+  on any machine. It used to be followed on a case-insensitive disk and
+  refused on a case-sensitive one, so the same repository produced a
+  different `index.json` on Windows and Linux. It is now `unresolved`
+  (`indirect_call_depth`) with the same reason everywhere. An include naming
+  another host or another drive is reported as outside the repository
+  without being opened.
+- A path that resolves outside the repository (a committed symbolic link
+  or junction), a link to a file the run does not cover (an excluded or
+  untracked file under another name), and a path that is not a regular
+  file (a named pipe, a device) are no longer opened. Each is still
+  counted, by name: `unknown` where an adapter claimed it, `unclaimed`
+  where nothing did, with the reason it was not read. A link to a file the
+  run covers is read as before.
+
+### Fixed
+
+- `--gate` (and `--since`) on Windows with a non-UTF-8 code page: a
+  repository under a folder with a non-ASCII name no longer passes with
+  `checked 0 files`, and a new file with a non-ASCII name no longer stops
+  the run with a traceback. git's output is read as UTF-8 regardless of the
+  console.
+- A tracked file whose name is not valid UTF-8 no longer stops the run
+  before `index.json` is written; the name is kept as a JSON escape that
+  reads back to the same name.
+- A `.omitnix.yaml` that is not UTF-8 (for example saved as UTF-16 by a
+  Windows shell), that has a key YAML reads as a number or a boolean
+  (`1:`, `on:`), or that is nested deeper than the YAML reader can follow
+  is now a configuration error (exit 2) instead of a traceback. In `--workspace` and `--workspace --status`, it is reported
+  for that repository and the others still run.
+- A `schema_snapshot` that is not UTF-8 or is nested deeper than the JSON
+  reader can follow is now a configuration error naming the file, instead
+  of a traceback.
+- A committed `index.json` that is valid JSON of the wrong shape (`[]`,
+  `{"files": ["a.php"]}`), is nested deeper than the JSON reader can
+  follow, or is not UTF-8 is now reported as could not be
+  read: `--check` exits 3 and says to regenerate, and `--status` lists the
+  repository as unreadable, instead of a traceback with exit 1. A failure
+  surveying one repository no longer ends `--status` for the rest.
+- Reading a file no longer takes time that grows with the square of its
+  size. Some strings and comments could hold up a run or a `--gate` for
+  minutes; they are now read in time proportional to their length, with the
+  same results.
+- A PHP statement sqlglot can only read as an opaque command
+  (`REPLACE INTO ...`) is now `unresolved` with `sql_unsupported`, as it
+  already was in the other adapters, instead of leaving the file `analyzed`
+  with no tables.
+- A SQL string passed to a call in the middle of a concatenation
+  (`"Orders: " + db.prepare("SELECT ...")`) is now read. It used to be
+  hidden by the concatenation around it, in PHP, Python, Go, TS/JS and Rust.
+- A Python template in parentheses (`("SELECT ... %s " "WHERE ...") % x`)
+  is now reported as assembled at run time, like the same template without
+  them.
+- A run-time value written directly against a table name (`wp_{$suffix}`,
+  `log_%s`) now makes the table a run-time value (`dynamic_table_name`)
+  instead of recording the visible prefix (`wp_`, `log_`) as a table.
+
+  These can add tables and reasons to a committed `index.json`, so
+  `--check` reports it out of date until it is regenerated.
+- A file with no extension whose first line passes `env` an option that
+  takes a value (`#!/usr/bin/env -u HOME php`, `-C DIR`, `-P PATH`,
+  `-a NAME`, `-L USER`, `-U USER`, `--unset NAME`, `--chdir DIR`,
+  `--argv0 NAME`, or a shortened `--chd DIR`) is now claimed by the program
+  after it instead of counting as `unclaimed` under the option's value. A
+  first line
+  longer than the 256 bytes read to find the interpreter no longer has a
+  cut-off word taken for one; it stays `unclaimed` and says why.
+- `--files` now names, on standard error, each requested path that is not a
+  file under the root, as `--gate` already did. It used to drop them
+  silently and report `Coverage: 0/0 analyzed`. The exit code is unchanged.
+- `--workspace --status` now follows `output_dir`: the `applied` date is
+  the last commit of the index where the configuration puts it, and
+  `pointed at by` looks for that path in `CLAUDE.md` / `AGENTS.md`. A
+  repository that moved its index used to be reported with no date and as
+  named by nobody.
 
 ## 0.1.4 — 2026-10-25
 

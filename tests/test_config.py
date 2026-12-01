@@ -45,6 +45,62 @@ def test_unknown_key_is_rejected(tmp_path: Path) -> None:
         load_config(tmp_path)
 
 
+@pytest.mark.parametrize(
+    "raw",
+    [
+        "include:\n  - 'src/**'\n".encode("utf-16"),
+        b"# \x82\xa0 a comment in another encoding\ninclude:\n  - 'src/**'\n",
+    ],
+    ids=["utf-16", "not-utf-8"],
+)
+def test_a_configuration_that_is_not_utf8_is_a_configuration_error(
+    tmp_path: Path, raw: bytes
+) -> None:
+    """A file a Windows shell saved as UTF-16 is the repository's mistake to fix, and
+    the run says so in the same way it reports any other bad configuration."""
+    (tmp_path / ".omitnix.yaml").write_bytes(raw)
+    with pytest.raises(ConfigError, match="UTF-8"):
+        load_config(tmp_path)
+
+
+@pytest.mark.parametrize(
+    "text",
+    [
+        "include: " + "[" * 5_000 + "]" * 5_000 + "\n",
+        "include:\n  " + "- " * 3_000 + "x\n",
+    ],
+    ids=["flow", "block"],
+)
+def test_a_configuration_nested_too_deep_is_a_configuration_error(
+    tmp_path: Path, text: str
+) -> None:
+    """Nesting deeper than the YAML reader can follow is a broken file, reported like
+    any other -- never a RecursionError that ends the run with a traceback."""
+    write_repo(tmp_path, {".omitnix.yaml": text})
+    with pytest.raises(ConfigError, match="nested deeper"):
+        load_config(tmp_path)
+
+
+@pytest.mark.parametrize(
+    "text",
+    [
+        "1: x\n",
+        "1: x\nother: y\n",
+        "on: x\n",
+        "gate_exemptions:\n  - paths: [a]\n    skip: [authentication]\n"
+        "    reason: invented\n    1: x\n",
+        "gate_exemptions:\n  - paths: [a]\n    skip: [authentication]\n"
+        "    reason: invented\n    2: x\n    other: y\n",
+    ],
+    ids=["number", "number-and-text", "yaml-boolean", "exemption-number",
+         "exemption-number-and-text"],
+)
+def test_a_key_that_is_not_text_is_a_configuration_error(tmp_path: Path, text: str) -> None:
+    write_repo(tmp_path, {".omitnix.yaml": text})
+    with pytest.raises(ConfigError, match="key"):
+        load_config(tmp_path)
+
+
 def test_wrong_type_is_rejected(tmp_path: Path) -> None:
     write_repo(tmp_path, {".omitnix.yaml": "include: '**/*.flow'\n"})
     with pytest.raises(ConfigError, match="must be a list of strings"):

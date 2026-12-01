@@ -16,7 +16,13 @@ import pytest
 
 from omitnix.adapters.base import Adapter
 from omitnix.errors import AdapterContractError
-from omitnix.registry import build_adapter_set, discover_adapters, interpreter_of
+from omitnix.registry import (
+    SHEBANG_PROBE_BYTES,
+    build_adapter_set,
+    discover_adapters,
+    first_line_is_cut,
+    interpreter_of,
+)
 
 from .conftest import ADAPTER_FIXTURES, BAD_ADAPTER_FIXTURES, RIVAL_ADAPTER_FIXTURES, adapter_path
 
@@ -113,10 +119,42 @@ def test_bad_adapter_fixture_is_discoverable() -> None:
         (b"\xef\xbb\xbf#!/usr/bin/php\n", None),
         (b"#!/usr/bin/\xffphp\n", None),
         (b"", None),
+        # env options that take the next word as their value.
+        (b"#!/usr/bin/env -u HOME php\n", "php"),
+        (b"#!/usr/bin/env --unset HOME php\n", "php"),
+        (b"#!/usr/bin/env --unset=HOME php\n", "php"),
+        (b"#!/usr/bin/env -uHOME php\n", "php"),
+        (b"#!/usr/bin/env -C /srv node\n", "node"),
+        (b"#!/usr/bin/env --chdir /srv node\n", "node"),
+        (b"#!/usr/bin/env -P /opt/bin python3\n", "python"),
+        (b"#!/usr/bin/env -iu HOME php\n", "php"),
+        # GNU env's -a/--argv0 and BSD env's -L/-U also take the next word.
+        (b"#!/usr/bin/env -a name php\n", "php"),
+        (b"#!/usr/bin/env --argv0 name php\n", "php"),
+        (b"#!/usr/bin/env --argv0=name php\n", "php"),
+        (b"#!/usr/bin/env -L someone php\n", "php"),
+        (b"#!/usr/bin/env -U someone php\n", "php"),
+        (b"#!/usr/bin/env -S -u HOME php -d x=1\n", "php"),
+        # GNU env takes an unambiguous abbreviation of a long option the same way.
+        (b"#!/usr/bin/env --chd /srv php\n", "php"),
+        (b"#!/usr/bin/env --unse HOME php\n", "php"),
+        (b"#!/usr/bin/env --u HOME php\n", "php"),
+        (b"#!/usr/bin/env --arg name php\n", "php"),
+        (b"#!/usr/bin/env --unse=HOME php\n", "php"),
+        (b"#!/usr/bin/env -- php\n", "php"),
+        # A first line longer than the probe: the name may be cut, so none is guessed.
+        (b"#!/usr/bin/env A=" + b"x" * 300 + b" php\n", None),
+        (b"#!/usr/bin/env A=1 " + b"p" * 300, None),
     ],
 )
 def test_interpreter_of_the_first_line(head: bytes, expected: str | None) -> None:
-    assert interpreter_of(head) == expected
+    assert interpreter_of(head[:SHEBANG_PROBE_BYTES]) == expected
+
+
+def test_a_whole_file_shorter_than_the_probe_is_not_cut() -> None:
+    assert interpreter_of(b"#!/usr/bin/php") == "php"
+    assert not first_line_is_cut(b"#!/usr/bin/php")
+    assert first_line_is_cut(b"#!/usr/bin/env " + b"A" * SHEBANG_PROBE_BYTES)
 
 
 def test_interpreter_routing(with_test_adapters: None) -> None:

@@ -1,4 +1,4 @@
-omitnix: 6 statements in 2 files could not be read, so the table list may be incomplete: a table mentioned only there is missing from it entirely, and a table that is listed may be touched in more places than it names.
+omitnix: 6 statements in 2 files could not be read and 1 file that may read or write tables could not be read at all, so the table list may be incomplete: a table mentioned only there is missing from it entirely, and a table that is listed may be touched in more places than it names.
 omitnix: 1 discovered file(s) have an adapter that could not read them. Each one is a defect in this tool or in the file itself.
   src/broken.rs: tree-sitter reported a syntax error, so the file was not analyzed. Anything read from a partial parse would be a guess.
 omitnix: 1 discovered file(s) are claimed by no adapter, so nothing tried to read them. They are counted, and each one is in the generated document by name:

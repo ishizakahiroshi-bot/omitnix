@@ -1,4 +1,4 @@
-omitnix: 12 statements in 8 files could not be read, so the table list may be incomplete: a table mentioned only there is missing from it entirely, and a table that is listed may be touched in more places than it names.
+omitnix: 12 statements in 8 files could not be read and 2 files that may read or write tables could not be read at all, so the table list may be incomplete: a table mentioned only there is missing from it entirely, and a table that is listed may be touched in more places than it names.
 omitnix: 2 discovered file(s) have an adapter that could not read them. Each one is a defect in this tool or in the file itself.
   src/broken.php: tree-sitter reported a syntax error at line 6, column 26, so the file was not analyzed. Anything read from a partial parse would be a guess.
   src/py/broken.py: tree-sitter reported a syntax error, so the file was not analyzed. Anything read from a partial parse would be a guess.

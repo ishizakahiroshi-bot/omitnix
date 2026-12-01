@@ -1,4 +1,4 @@
-omitnix: 6 statements in 5 files could not be read, so the table list may be incomplete: a table mentioned only there is missing from it entirely, and a table that is listed may be touched in more places than it names.
+omitnix: 6 statements in 5 files could not be read and 1 file that may read or write tables could not be read at all, so the table list may be incomplete: a table mentioned only there is missing from it entirely, and a table that is listed may be touched in more places than it names.
 omitnix: generated document is out of date
   <ROOT>/.omitnix/index.json does not exist
   regenerate with: omitnix

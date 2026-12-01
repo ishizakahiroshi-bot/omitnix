@@ -22,9 +22,18 @@ on:
 permissions:
   contents: read
 
+# Only a pull request's runs are cancelled by a newer one. Its gate measures against the
+# base branch, so the newer run covers everything the cancelled one would have. A push
+# gates only what that push added (before...HEAD), so cancelling it would leave its files
+# gated by nobody while the branch goes green on the next push.
+#
+# For the same reason each push has a group of its own (its commit). In a shared group a
+# run that arrives while another is running waits as pending, and the next arrival
+# replaces that pending run regardless of cancel-in-progress -- the middle of three quick
+# pushes would never run.
 concurrency:
-  group: ci-${{ github.workflow }}-${{ github.ref }}
-  cancel-in-progress: true
+  group: ci-${{ github.workflow }}-${{ github.ref }}-${{ github.event_name == 'pull_request' && 'pr' || github.sha }}
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
 
 jobs:
   lint:

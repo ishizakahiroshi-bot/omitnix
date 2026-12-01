@@ -40,6 +40,7 @@ from ._sql import (
     FORMAT_SPEC,
     PLACEHOLDER,
     SqlReading,
+    attach_holes,
     looks_like_sql,
     read_sql,
     reads_as_written_sql,
@@ -63,11 +64,14 @@ __all__ = [
     "first_description_line",
     "harvest_sql",
     "looks_like_endpoint",
+    "node_key",
     "operator_of",
+    "outermost",
     "preview",
     "sql_text",
     "summary_from_leading_comments",
     "syntax_error_reason",
+    "unread_candidates",
     "value_of",
 ]
 
@@ -109,7 +113,9 @@ _MAX_DETAIL = 70
 #: the two slashes leaves a summary that begins with a stray exclamation mark. Measured on
 #: a fixture, not assumed.
 _COMMENT_OPENERS = re.compile(r"^\s*(/\*+|\*+|//[/!]*|<#|#+|<!--|--+|;+)")
-_COMMENT_CLOSER = re.compile(r"(\*+/|-->|#>)\s*$")
+#: ``(?<!\*)`` makes a run of asterisks match from its first one only. Without it every
+#: asterisk of a long run with no ``/`` after it started an attempt of its own.
+_COMMENT_CLOSER = re.compile(r"((?<!\*)\*+/|-->|#>)\s*$")
 
 #: A description line has to survive this to count as a summary. Machine-readable
 #: preambles -- annotations, build tags, linter directives, licence identifiers -- open
@@ -201,28 +207,48 @@ def operator_of(node: Any) -> str:
     return text_of(child) if child is not None else ""
 
 
-def value_of(node: Any, shape: StringShape) -> tuple[str, bool]:
-    """The text of a string-like expression, and whether it has run-time holes."""
+def node_key(node: Any) -> tuple[int, int, str]:
+    """A node's identity within one tree, for sets of nodes."""
+    return (node.start_byte, node.end_byte, node.type)
+
+
+def value_of(
+    node: Any, shape: StringShape, read: set[tuple[int, int, str]] | None = None
+) -> tuple[str, bool]:
+    """The text of a string-like expression, and whether it has run-time holes.
+
+    ``read``, when given, collects every node whose text went into the value. A node that
+    became a hole is not in it, and neither is anything under one: a call in the middle of
+    a concatenation was not read, so a string passed to that call was not read either.
+    """
     kind = node.type
     if kind in shape.content:
+        if read is not None:
+            read.add(node_key(node))
         return text_of(node), False
     if kind in shape.ignored:
         return "", False
     if shape.concatenation and kind == shape.concatenation:
         if operator_of(node) != shape.concat_operator:
             return shape.hole, True
+        if read is not None:
+            read.add(node_key(node))
         children = [node.child_by_field_name("left"), node.child_by_field_name("right")]
-        return _join((child for child in children if child is not None), shape)
+        return _join((child for child in children if child is not None), shape, read)
     if kind in shape.transparent:
-        return _join((child for child in node.children if child.is_named), shape)
+        if read is not None:
+            read.add(node_key(node))
+        return _join((child for child in node.children if child.is_named), shape, read)
     return shape.hole, True
 
 
-def _join(nodes: Iterable[Any], shape: StringShape) -> tuple[str, bool]:
+def _join(
+    nodes: Iterable[Any], shape: StringShape, read: set[tuple[int, int, str]] | None = None
+) -> tuple[str, bool]:
     text = ""
     hole = False
     for node in nodes:
-        part, part_hole = value_of(node, shape)
+        part, part_hole = value_of(node, shape, read)
         text += part
         hole = hole or part_hole
     return text, hole
@@ -238,20 +264,58 @@ def sql_text(node: Any, shape: StringShape) -> tuple[str, bool]:
     """
     text, hole = value_of(node, shape)
     substituted, count = shape.format_spec.subn(shape.hole, text)
-    return substituted, hole or bool(count and shape.format_is_assembly)
+    return attach_holes(substituted), hole or bool(count and shape.format_is_assembly)
 
 
-def _contains(outer: Any, inner: Any) -> bool:
-    return outer.start_byte <= inner.start_byte and inner.end_byte <= outer.end_byte
+def outermost(nodes: Iterable[Any]) -> list[Any]:
+    """The nodes not inside another of them, in source order.
+
+    Nodes of one syntax tree either nest or do not overlap, so after sorting by start
+    (longest first) a node is inside some kept node exactly when it is inside the last one
+    kept. One comparison per node; comparing with every kept node was quadratic in the
+    number of strings in a file.
+    """
+    kept: list[Any] = []
+    for node in sorted(nodes, key=lambda node: (node.start_byte, -node.end_byte)):
+        if kept and node.end_byte <= kept[-1].end_byte:
+            continue
+        kept.append(node)
+    return kept
+
+
+def unread_candidates(
+    candidates: Iterable[Any],
+    read_into: Callable[[Any, set], Any],
+    read: set[tuple[int, int, str]] | None = None,
+) -> list[Any]:
+    """The candidates no earlier candidate read as part of its own value, outermost first.
+
+    ``read_into(node, read)`` computes a candidate's value and adds every node it read to
+    ``read``. A candidate already in ``read`` is an operand of one kept before it and is
+    dropped; one that sits *inside* a kept candidate without having been read -- the
+    argument of a call the concatenation turned into a hole -- is a value of its own and is
+    kept. Each node is read at most once, so this is linear in the size of the file.
+    Passing ``read`` in leaves it holding what the kept candidates read.
+    """
+    read = set() if read is None else read
+    kept: list[Any] = []
+    for node in sorted(candidates, key=lambda node: (node.start_byte, -node.end_byte)):
+        if node_key(node) in read:
+            continue
+        kept.append(node)
+        read_into(node, read)
+    return kept
 
 
 def sql_candidates(parsed: Parsed, shape: StringShape) -> list[Any]:
     """Every expression that might be a SQL statement, outermost first.
 
-    A concatenation and each of its operands are all captured. Only the outermost
+    A concatenation and each of its operands are all captured. Only the concatenation
     survives: reading ``"DELETE FROM " + table`` as its two halves would report a
     statement that touches no table and never mention that the table name was chosen at
-    run time.
+    run time. A string the concatenation did not read survives too:
+    ``"Orders: " + db.prepare("SELECT ...")`` turns the call into a hole, and the
+    statement passed to it is a statement of its own.
     """
     candidates = [
         node
@@ -260,14 +324,7 @@ def sql_candidates(parsed: Parsed, shape: StringShape) -> list[Any]:
     ]
     candidates.extend(parsed.get("sql.interpolated"))
     candidates.extend(parsed.get("sql.literal"))
-    candidates.sort(key=lambda node: (node.start_byte, -node.end_byte))
-
-    kept: list[Any] = []
-    for node in candidates:
-        if any(_contains(outer, node) for outer in kept):
-            continue
-        kept.append(node)
-    return kept
+    return unread_candidates(candidates, lambda node, read: value_of(node, shape, read))
 
 
 # --- accumulating the answer ------------------------------------------------------

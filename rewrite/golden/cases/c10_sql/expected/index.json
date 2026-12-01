@@ -3,7 +3,7 @@
   "generated": {
     "commit": "4fdaf6f203867ac254ade9eba671d01e1f9a2bd7",
     "dirty": false,
-    "tool": "omitnix 0.1.3",
+    "tool": "omitnix 0.1.4",
     "partial": false,
     "adapters": [
       {
@@ -406,6 +406,7 @@
       "src/vendor.sql"
     ],
     "unresolved_count": 2,
+    "unknown_count": 0,
     "note": "2 statements in 2 files could not be read, so the table list may be incomplete: a table mentioned only there is missing from it entirely, and a table that is listed may be touched in more places than it names."
   }
 }

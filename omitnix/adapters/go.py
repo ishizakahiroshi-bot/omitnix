@@ -39,7 +39,11 @@ GRAMMAR_SYMBOL = "language"
 #: particular have no printf equivalent and are the two most common ways a Go program
 #: puts a value into a query, so the shared printf pattern would leave them in place and
 #: hand sqlglot a statement containing a stray percent sign.
-_GO_VERB = re.compile(r"%[-+ #0']*[\d.*]*[vTtbcdoqxXUeEfFgGsp%]")
+#:
+#: Possessive for the reason given on :data:`omitnix.adapters._sql.FORMAT_SPEC`: ``0`` is
+#: both a flag and a width digit, and a long run of them with no verb after it was
+#: quadratic to reject.
+_GO_VERB = re.compile(r"%[-+ #0']*+[\d.*]*+[vTtbcdoqxXUeEfFgGsp%]")
 
 SHAPE = StringShape(
     content=frozenset(

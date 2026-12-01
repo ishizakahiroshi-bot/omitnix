@@ -272,6 +272,35 @@ def test_check_fails_when_nothing_was_generated_yet(
     assert "does not exist" in err
 
 
+@pytest.mark.parametrize(
+    "stored",
+    [
+        b"[]",
+        b'"x"',
+        b'{"files": ["api/orders_list.flow"]}',
+        b'{"files": [{}]}',
+        b'{"files": [{"path": 1}]}',
+        b'{"generated": 1}',
+        '{"files": []}'.encode("utf-16"),
+        b"[" * 100_000 + b"]" * 100_000,
+    ],
+    ids=["list", "string", "files-of-strings", "entry-without-path", "path-not-text",
+         "generated-not-a-mapping", "utf-16", "nested-too-deep"],
+)
+def test_check_calls_an_index_of_the_wrong_shape_out_of_date(
+    tmp_path: Path, with_test_adapters: None, stored: bytes
+) -> None:
+    """Valid JSON is not the same as an index. Either way the answer is "regenerate",
+    the exit code that says so, and never a traceback that reads as exit 1 (unknown)."""
+    root = clean_repo(tmp_path)
+    assert run(["--root", str(root)])[0] == EXIT_OK
+    (root / ".omitnix" / "index.json").write_bytes(stored)
+
+    code, _, err = run(["--root", str(root), "--check"])
+    assert code == EXIT_STALE
+    assert "could not be read" in err
+
+
 def test_print_reports_one_file(tmp_path: Path, with_test_adapters: None) -> None:
     root = clean_repo(tmp_path)
     code, out, _ = run(["--root", str(root), "--print", "api/orders_list.flow"])
@@ -429,6 +458,34 @@ def test_partial_run_writes_when_asked(tmp_path: Path, with_test_adapters: None)
     payload = json.loads((root / ".omitnix" / "index.json").read_text(encoding="utf-8"))
     assert payload["generated"]["partial"] is True
     assert len(payload["files"]) == 1
+
+
+def test_a_requested_path_that_was_not_found_is_named(
+    tmp_path: Path, with_test_adapters: None
+) -> None:
+    root = clean_repo(tmp_path)
+    assert run(["--root", str(root)])[0] == EXIT_OK
+
+    code, out, err = run(
+        ["--root", str(root), "--files", "api/orders_list.flow", "api/no_such.flow"]
+    )
+
+    # A path that never reached the analysis has to be said out loud. Without it a hook
+    # handing over the wrong paths stays green while analyzing nothing.
+    assert "no such file under" in err
+    assert "api/no_such.flow" in err
+    assert "Coverage: 1/1 analyzed" in out
+    # Reported, not refused: the exit code is unchanged so existing hooks keep working.
+    assert code == EXIT_OK
+
+
+def test_configuration_nested_too_deep_is_reported_not_raised(
+    tmp_path: Path, with_test_adapters: None
+) -> None:
+    write_repo(tmp_path, {".omitnix.yaml": "include: " + "[" * 5_000 + "]" * 5_000 + "\n"})
+    code, _, err = run(["--root", str(tmp_path), "--check", "--all-files"])
+    assert code == EXIT_ERROR
+    assert "nested deeper" in err
 
 
 def test_bad_configuration_is_reported_not_raised(tmp_path: Path, with_test_adapters: None) -> None:

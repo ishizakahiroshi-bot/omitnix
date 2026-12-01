@@ -3,7 +3,7 @@
   "generated": {
     "commit": "d5c3c5c62d7b0bf8d83538361746bc36eb88da33",
     "dirty": false,
-    "tool": "omitnix 0.1.3",
+    "tool": "omitnix 0.1.4",
     "partial": false,
     "adapters": [
       {
@@ -346,6 +346,7 @@
   "table_gaps": {
     "files": [],
     "unresolved_count": 0,
+    "unknown_count": 0,
     "note": ""
   }
 }

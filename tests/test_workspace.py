@@ -265,6 +265,7 @@ def test_a_table_whose_file_could_not_be_read_in_full_is_marked_here_too(
 
     assert by_repo["alpha"]["tables"][0]["unresolved_in"] == []
     assert by_repo["alpha"]["table_gaps"]["unresolved_count"] == 0
+    assert by_repo["alpha"]["table_gaps"]["unknown_count"] == 0
     assert by_repo["beta"]["tables"][0]["unresolved_in"] == ["beta/write.flow"]
     assert by_repo["beta"]["table_gaps"]["files"] == ["beta/write.flow"]
     assert "may be incomplete" in by_repo["beta"]["table_gaps"]["note"]
@@ -382,6 +383,52 @@ def test_a_repository_that_could_not_be_run_takes_precedence_over_unknown(
 
     assert code == EXIT_ERROR
     assert "could not run broken" in err
+
+
+@pytest.mark.parametrize(
+    "raw",
+    [
+        "include:\n  - '**/*'\n".encode("utf-16"),
+        b"1: x\nother: y\n",
+    ],
+    ids=["utf-16", "key-not-text"],
+)
+def test_one_repository_whose_configuration_cannot_be_read_does_not_end_the_run(
+    tmp_path: Path, with_test_adapters: None, raw: bytes
+) -> None:
+    make_repo(tmp_path, "alpha", {"a.flow": ORDERS_FLOW})
+    broken = make_repo(tmp_path, "broken", {"b.flow": ORDERS_FLOW})
+    (broken / ".omitnix.yaml").write_bytes(raw)
+
+    code, out, err = cli(
+        "--workspace", str(tmp_path), "--out", str(tmp_path / "artifacts"), "--jobs", "1"
+    )
+
+    assert code == EXIT_ERROR
+    assert "could not run broken" in err
+    assert (tmp_path / "artifacts" / "workspace.json").is_file()
+
+
+def test_an_unexpected_failure_loading_one_configuration_is_a_result(
+    tmp_path: Path, with_test_adapters: None, monkeypatch
+) -> None:
+    """The guarantee is "never raises", not "never raises a known error"."""
+    import omitnix.workspace as workspace_module
+
+    make_repo(tmp_path, "alpha", {"a.flow": ORDERS_FLOW})
+    real = workspace_module.load_config
+
+    def flaky(root, *args, **kwargs):  # noqa: ANN001, ANN202
+        if Path(root).name == "alpha":
+            raise RuntimeError("invented failure")
+        return real(root, *args, **kwargs)
+
+    monkeypatch.setattr(workspace_module, "load_config", flaky)
+    result = run(tmp_path)
+
+    (only,) = result.runs
+    assert only.ok is False
+    assert "RuntimeError" in (only.error or "")
 
 
 # --------------------------------------------------------------------------------------

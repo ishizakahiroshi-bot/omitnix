@@ -14,6 +14,8 @@ import importlib
 import io
 from pathlib import Path
 
+import pytest
+
 from omitnix.adapters.base import AnalysisResult
 from omitnix.cli import EXIT_OK, EXIT_STALE, main
 from omitnix.workspace import survey_repository, survey_workspace
@@ -83,6 +85,93 @@ def test_a_corrupt_index_is_unreadable_rather_than_current(tmp_path: Path) -> No
     assert "could not be read" in status.detail
 
 
+@pytest.mark.parametrize(
+    "stored",
+    [
+        b"[]",
+        b'"x"',
+        b'{"files": ["a.flow"]}',
+        b'{"files": [{}]}',
+        '{"files": []}'.encode("utf-16"),
+        b"[" * 100_000 + b"]" * 100_000,
+    ],
+    ids=["list", "string", "files-of-strings", "entry-without-path", "utf-16",
+         "nested-too-deep"],
+)
+def test_an_index_of_the_wrong_shape_is_unreadable(
+    tmp_path: Path, with_test_adapters: None, stored: bytes
+) -> None:
+    repo = make_repo(tmp_path, "alpha", {"a.flow": ORDERS_FLOW})
+    generate(repo)
+    (repo / ".omitnix" / "index.json").write_bytes(stored)
+
+    status = survey_repository("alpha", repo, tracked_only=False)
+
+    assert status.state == "unreadable"
+    assert "could not be read" in status.detail
+
+
+def test_one_repository_the_survey_cannot_handle_does_not_end_the_survey(
+    tmp_path: Path, with_test_adapters: None, monkeypatch
+) -> None:
+    import omitnix.workspace as workspace_module
+
+    alpha = make_repo(tmp_path, "alpha", {"a.flow": ORDERS_FLOW})
+    beta = make_repo(tmp_path, "beta", {"b.flow": ORDERS_FLOW})
+    generate(alpha)
+    generate(beta)
+    real = workspace_module.build_report
+
+    def flaky(config, *args, **kwargs):  # noqa: ANN001, ANN202
+        if config.root.name == "alpha":
+            raise RuntimeError("invented failure")
+        return real(config, *args, **kwargs)
+
+    monkeypatch.setattr(workspace_module, "build_report", flaky)
+    statuses = survey_workspace(tmp_path, tracked_only=False)
+
+    by_repo = {status.repo: status for status in statuses}
+    assert by_repo["alpha"].state == "unreadable"
+    assert "RuntimeError" in by_repo["alpha"].detail
+    assert by_repo["beta"].state == "current"
+
+
+def test_a_failure_anywhere_in_one_repository_does_not_end_the_survey(
+    tmp_path: Path, with_test_adapters: None, monkeypatch
+) -> None:
+    import omitnix.workspace as workspace_module
+
+    alpha = make_repo(tmp_path, "alpha", {"a.flow": ORDERS_FLOW})
+    beta = make_repo(tmp_path, "beta", {"b.flow": ORDERS_FLOW})
+    generate(alpha)
+    generate(beta)
+    real = workspace_module.main_worktree_of
+
+    def flaky(repo_root, *args, **kwargs):  # noqa: ANN001, ANN202
+        if Path(repo_root).name == "alpha":
+            raise RuntimeError("invented failure")
+        return real(repo_root, *args, **kwargs)
+
+    monkeypatch.setattr(workspace_module, "main_worktree_of", flaky)
+    statuses = survey_workspace(tmp_path, tracked_only=False)
+
+    by_repo = {status.repo: status for status in statuses}
+    assert by_repo["alpha"].state == "unreadable"
+    assert "RuntimeError" in by_repo["alpha"].detail
+    assert by_repo["beta"].state == "current"
+
+
+def test_a_configuration_the_survey_cannot_read_is_unreadable(
+    tmp_path: Path, with_test_adapters: None
+) -> None:
+    repo = make_repo(tmp_path, "alpha", {"a.flow": ORDERS_FLOW})
+    (repo / ".omitnix.yaml").write_bytes("include:\n  - '**/*'\n".encode("utf-16"))
+
+    status = survey_repository("alpha", repo, tracked_only=False)
+
+    assert status.state == "unreadable"
+
+
 # --------------------------------------------------------------------------------------
 # The pointer: an index nobody is told to read
 # --------------------------------------------------------------------------------------
@@ -128,6 +217,36 @@ def test_an_instruction_file_that_does_not_name_the_index_does_not_count(
 
     # Naming the tool is not naming the document. Only the path counts.
     assert status.pointed_at_by == ()
+
+
+def test_a_moved_index_is_looked_for_where_the_configuration_puts_it(
+    tmp_path: Path, monkeypatch
+) -> None:
+    import omitnix.workspace as workspace_module
+
+    repo = make_repo(
+        tmp_path,
+        "alpha",
+        {
+            "a.flow": ORDERS_FLOW,
+            ".omitnix.yaml": "output_dir: docs/inventory\n",
+            "CLAUDE.md": "read docs/inventory/index.json before searching\n",
+        },
+    )
+    generate(repo)
+    asked: list[str] = []
+
+    def fake_date(root, path):  # noqa: ANN001, ANN202
+        asked.append(path)
+        return "2026-01-02" if path == "docs/inventory/index.json" else None
+
+    monkeypatch.setattr(workspace_module, "last_commit_date_for", fake_date)
+    status = survey_repository("alpha", repo, tracked_only=False)
+
+    assert status.has_index is True
+    assert asked == ["docs/inventory/index.json"]
+    assert status.applied == "2026-01-02"
+    assert status.pointed_at_by == ("CLAUDE.md",)
 
 
 # --------------------------------------------------------------------------------------

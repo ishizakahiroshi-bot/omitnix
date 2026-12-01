@@ -1,7 +1,7 @@
 {
   "schema_version": 1,
   "generated": {
-    "commit": "7ec72e80308b7917ea6f01027e8e74f442796801",
+    "commit": "94ef8d7b7e421d6241712a4490c83553fac5706f",
     "dirty": true,
     "tool": "omitnix 0.1.4",
     "partial": false,
@@ -138,11 +138,11 @@
     "discovery_note": ""
   },
   "coverage": {
-    "discovered": 130,
-    "analyzed": 75,
+    "discovered": 136,
+    "analyzed": 80,
     "unresolved": 3,
     "unknown": 0,
-    "unclaimed": 52,
+    "unclaimed": 53,
     "skipped_by_config": 0
   },
   "files": [
@@ -180,6 +180,14 @@
         }
       },
       "unresolved": []
+    },
+    {
+      "path": ".github/dependabot.yml",
+      "adapter": null,
+      "status": "unclaimed",
+      "fields": {},
+      "unresolved": [],
+      "reason": "no adapter claims '.yml'"
     },
     {
       "path": ".github/workflows/ci.yml",
@@ -2481,6 +2489,35 @@
       "unresolved": []
     },
     {
+      "path": "tests/test_ci_workflow.py",
+      "adapter": "python",
+      "status": "analyzed",
+      "fields": {
+        "summary": {
+          "state": "value",
+          "value": "The ci workflow gates every push to a protected branch, even when pushes come quickly."
+        },
+        "authentication": {
+          "state": "not_configured"
+        },
+        "authorization": {
+          "state": "not_configured"
+        },
+        "reads": {
+          "state": "none_observed",
+          "value": []
+        },
+        "writes": {
+          "state": "none_observed",
+          "value": []
+        },
+        "screen_to_api": {
+          "state": "out_of_scope"
+        }
+      },
+      "unresolved": []
+    },
+    {
       "path": "tests/test_cli.py",
       "adapter": "python",
       "status": "analyzed",
@@ -2568,6 +2605,35 @@
       "unresolved": []
     },
     {
+      "path": "tests/test_extraction_cost.py",
+      "adapter": "python",
+      "status": "analyzed",
+      "fields": {
+        "summary": {
+          "state": "value",
+          "value": "The cost of reading a file grows with its size, not with the square of it."
+        },
+        "authentication": {
+          "state": "not_configured"
+        },
+        "authorization": {
+          "state": "not_configured"
+        },
+        "reads": {
+          "state": "none_observed",
+          "value": []
+        },
+        "writes": {
+          "state": "none_observed",
+          "value": []
+        },
+        "screen_to_api": {
+          "state": "out_of_scope"
+        }
+      },
+      "unresolved": []
+    },
+    {
       "path": "tests/test_gate.py",
       "adapter": "python",
       "status": "analyzed",
@@ -2575,6 +2641,35 @@
         "summary": {
           "state": "value",
           "value": "Tests for the new-file gate."
+        },
+        "authentication": {
+          "state": "not_configured"
+        },
+        "authorization": {
+          "state": "not_configured"
+        },
+        "reads": {
+          "state": "none_observed",
+          "value": []
+        },
+        "writes": {
+          "state": "none_observed",
+          "value": []
+        },
+        "screen_to_api": {
+          "state": "out_of_scope"
+        }
+      },
+      "unresolved": []
+    },
+    {
+      "path": "tests/test_gitmeta.py",
+      "adapter": "python",
+      "status": "analyzed",
+      "fields": {
+        "summary": {
+          "state": "value",
+          "value": "What git reports, read the same way whatever the console's code page is."
         },
         "authentication": {
           "state": "not_configured"
@@ -2729,6 +2824,35 @@
       ]
     },
     {
+      "path": "tests/test_publish_workflow.py",
+      "adapter": "python",
+      "status": "analyzed",
+      "fields": {
+        "summary": {
+          "state": "value",
+          "value": "The publish workflow uploads to PyPI only from a v* tag whose version matches the tree."
+        },
+        "authentication": {
+          "state": "not_configured"
+        },
+        "authorization": {
+          "state": "not_configured"
+        },
+        "reads": {
+          "state": "none_observed",
+          "value": []
+        },
+        "writes": {
+          "state": "none_observed",
+          "value": []
+        },
+        "screen_to_api": {
+          "state": "out_of_scope"
+        }
+      },
+      "unresolved": []
+    },
+    {
       "path": "tests/test_reasons.py",
       "adapter": "python",
       "status": "analyzed",
@@ -2794,6 +2918,35 @@
         "summary": {
           "state": "value",
           "value": "What the generated document says, and what it must never say."
+        },
+        "authentication": {
+          "state": "not_configured"
+        },
+        "authorization": {
+          "state": "not_configured"
+        },
+        "reads": {
+          "state": "none_observed",
+          "value": []
+        },
+        "writes": {
+          "state": "none_observed",
+          "value": []
+        },
+        "screen_to_api": {
+          "state": "out_of_scope"
+        }
+      },
+      "unresolved": []
+    },
+    {
+      "path": "tests/test_sql_extraction_gaps.py",
+      "adapter": "python",
+      "status": "analyzed",
+      "fields": {
+        "summary": {
+          "state": "value",
+          "value": "SQL the adapters used to lose, or misread, on the way to sqlglot."
         },
         "authentication": {
           "state": "not_configured"
@@ -2988,6 +3141,7 @@
       "tests/test_php_adapter.py"
     ],
     "unresolved_count": 6,
+    "unknown_count": 0,
     "note": "6 statements in 3 files could not be read, so the table list may be incomplete: a table mentioned only there is missing from it entirely, and a table that is listed may be touched in more places than it names."
   }
 }

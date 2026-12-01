@@ -140,6 +140,22 @@ def _as_str_tuple(value: Any, key: str) -> tuple[str, ...]:
     return tuple(value)
 
 
+def _require_text_keys(mapping: dict[Any, Any], where: str) -> None:
+    """Every key a setting is named by must be text.
+
+    YAML reads ``1:`` as a number and ``on:`` / ``yes:`` as booleans, and neither can be
+    one of the known names -- nor be sorted or listed next to one in the message that
+    says so.
+    """
+    odd = [key for key in mapping if not isinstance(key, str)]
+    if odd:
+        shown = ", ".join(sorted(repr(key) for key in odd))
+        raise ConfigError(
+            f"{where}: every key must be text; found {shown}. "
+            "Quote the key if it was meant as a name"
+        )
+
+
 def _parse_gate_exemptions(raw: Any, config_path: Path) -> tuple[GateExemption, ...]:
     if raw is None:
         return ()
@@ -152,6 +168,7 @@ def _parse_gate_exemptions(raw: Any, config_path: Path) -> tuple[GateExemption, 
         where = f"{config_path}: gate_exemptions[{position}]"
         if not isinstance(entry, dict):
             raise ConfigError(f"{where} must be a mapping with 'paths', 'skip' and 'reason'")
+        _require_text_keys(entry, where)
         unknown = sorted(set(entry) - _EXEMPTION_KEYS)
         if unknown:
             raise ConfigError(
@@ -192,6 +209,22 @@ def _parse_gate_exemptions(raw: Any, config_path: Path) -> tuple[GateExemption, 
     return tuple(exemptions)
 
 
+def _is_inside_relative(value: str) -> bool:
+    """Whether a path from the configuration stays inside the repository, by its text.
+
+    Read with both POSIX and Windows rules whatever the machine, because the file is
+    shared between them: an absolute path, a drive (``C:`` or ``C:x``), a path rooted
+    without a drive (``\\x``, which Windows reads from the root of the current drive), or
+    a ``..`` component in either spelling is refused.
+    """
+    parts = value.replace("\\", "/").split("/")
+    return not (
+        PurePosixPath(value).is_absolute()
+        or PureWindowsPath(value).anchor
+        or ".." in parts
+    )
+
+
 def find_config_file(root: Path) -> Path | None:
     for name in CONFIG_FILENAMES:
         candidate = root / name
@@ -216,15 +249,28 @@ def load_config(root: Path, config_path: Path | None = None) -> Config:
     if config_path is None:
         return Config(root=root)
 
+    # The file belongs to the repository being scanned, so anything reading it can fail
+    # with is a configuration error -- never an exception that ends a workspace run.
     try:
-        raw = yaml.safe_load(config_path.read_text(encoding="utf-8"))
+        text = config_path.read_text(encoding="utf-8")
+    except UnicodeDecodeError as exc:
+        raise ConfigError(f"{config_path}: not valid UTF-8 text: {exc.reason}") from exc
+    except OSError as exc:
+        raise ConfigError(
+            f"{config_path}: could not be read: {exc.strerror or exc}"
+        ) from exc
+    try:
+        raw = yaml.safe_load(text)
     except yaml.YAMLError as exc:
         raise ConfigError(f"{config_path}: invalid YAML: {exc}") from exc
+    except RecursionError as exc:
+        raise ConfigError(f"{config_path}: nested deeper than can be read") from exc
     if raw is None:
         raw = {}
     if not isinstance(raw, dict):
         raise ConfigError(f"{config_path}: top level must be a mapping")
 
+    _require_text_keys(raw, f"{config_path}")
     unknown = sorted(set(raw) - _KNOWN_KEYS)
     if unknown:
         known = ", ".join(sorted(_KNOWN_KEYS))
@@ -255,17 +301,28 @@ def load_config(root: Path, config_path: Path | None = None) -> Config:
     schema_snapshot = raw.get("schema_snapshot")
     if schema_snapshot is not None and not isinstance(schema_snapshot, str):
         raise ConfigError(f"{config_path}: 'schema_snapshot' must be a string path")
+    # This file belongs to the repository being scanned, not to the person scanning it.
+    # Opening a network path it names would connect to a host that repository chose --
+    # on Windows, offering the scanning user's credentials -- before anything could be
+    # checked, so a path that names another host is refused here.
+    if schema_snapshot is not None and schema_snapshot.replace("\\", "/").startswith("//"):
+        raise ConfigError(
+            f"{config_path}: 'schema_snapshot' must be a path on this machine, "
+            "not a network path"
+        )
+    # A local path outside the repository is refused too, for the same reason: the
+    # setting may only name a file of the repository it belongs to. A link inside the
+    # repository that leads out of it is refused when the snapshot is opened
+    # (omitnix.schema), because that cannot be told from the text of the setting.
+    if schema_snapshot is not None and not _is_inside_relative(schema_snapshot):
+        raise ConfigError(
+            f"{config_path}: 'schema_snapshot' must be a relative path inside the repository"
+        )
 
     output_dir = raw.get("output_dir", DEFAULT_OUTPUT_DIR)
     if not isinstance(output_dir, str) or not output_dir:
         raise ConfigError(f"{config_path}: 'output_dir' must be a non-empty string")
-    parts = output_dir.replace("\\", "/").split("/")
-    if (
-        PurePosixPath(output_dir).is_absolute()
-        or PureWindowsPath(output_dir).is_absolute()
-        or PureWindowsPath(output_dir).drive
-        or ".." in parts
-    ):
+    if not _is_inside_relative(output_dir):
         raise ConfigError(
             f"{config_path}: 'output_dir' must be a relative path inside the repository"
         )

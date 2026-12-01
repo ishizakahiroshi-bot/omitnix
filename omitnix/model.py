@@ -306,25 +306,43 @@ class TableGaps:
     files: tuple[str, ...] = ()
     #: How many unresolved entries across those files may hide a table reference.
     unresolved_count: int = 0
+    #: Files that could not be read at all (``unknown``) although their adapter reports
+    #: tables. A separate count, not entries in :attr:`files`: nothing in them was read,
+    #: so they hold no statement to count and no table to mark, but a table mentioned
+    #: only in one of them is missing from the list all the same. Their names and reasons
+    #: are on their own file records.
+    unknown_count: int = 0
 
     @property
     def note(self) -> str:
         """The sentence a reader of the table list needs. Empty when there is none."""
-        if not self.unresolved_count:
+        causes: list[str] = []
+        if self.unresolved_count:
+            files = "file" if len(self.files) == 1 else "files"
+            entries = "statement" if self.unresolved_count == 1 else "statements"
+            causes.append(
+                f"{self.unresolved_count} {entries} in {len(self.files)} {files} could not "
+                "be read"
+            )
+        if self.unknown_count:
+            files = "file" if self.unknown_count == 1 else "files"
+            causes.append(
+                f"{self.unknown_count} {files} that may read or write tables could not be "
+                "read at all"
+            )
+        if not causes:
             return ""
-        files = "file" if len(self.files) == 1 else "files"
-        entries = "statement" if self.unresolved_count == 1 else "statements"
         return (
-            f"{self.unresolved_count} {entries} in {len(self.files)} {files} could not be "
-            "read, so the table list may be incomplete: a table mentioned only there is "
-            "missing from it entirely, and a table that is listed may be touched in more "
-            "places than it names."
+            f"{' and '.join(causes)}, so the table list may be incomplete: a table "
+            "mentioned only there is missing from it entirely, and a table that is listed "
+            "may be touched in more places than it names."
         )
 
     def to_json(self) -> dict[str, Any]:
         return {
             "files": list(self.files),
             "unresolved_count": self.unresolved_count,
+            "unknown_count": self.unknown_count,
             "note": self.note,
         }
 
@@ -358,7 +376,9 @@ class GeneratedMeta:
     """
 
     commit: str | None
-    dirty: bool
+    #: ``True`` / ``False`` as git reported it; ``None`` when git could not say (it failed,
+    #: timed out, or there is no commit), never a guess of ``False``.
+    dirty: bool | None
     tool: str
     partial: bool
     adapters: tuple[AdapterInfo, ...] = ()
@@ -379,6 +399,8 @@ class GeneratedMeta:
     def commit_label(self) -> str:
         if self.commit is None:
             return "unknown (not a git working tree)"
+        if self.dirty is None:
+            return f"{self.commit} (working tree state unknown)"
         return f"{self.commit}{' (working tree dirty)' if self.dirty else ''}"
 
     def to_json(self) -> dict[str, Any]:

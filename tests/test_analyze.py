@@ -9,11 +9,12 @@ is never reported as a check that was made.
 
 from __future__ import annotations
 
+import os
 from pathlib import Path
 
 import pytest
 
-from omitnix.analyze import assemble_report, build_report
+from omitnix.analyze import analyze_file, assemble_report, build_report
 from omitnix.config import Config, load_config, unconfigured_capabilities
 from omitnix.errors import AdapterContractError, CompletenessError, ConfigError
 from omitnix.model import (
@@ -25,6 +26,7 @@ from omitnix.model import (
     TableGaps,
 )
 from omitnix.registry import build_adapter_set
+from omitnix.render import render_json
 
 from .conftest import (
     BAD_ADAPTER_FIXTURES,
@@ -388,6 +390,58 @@ def test_an_adapter_that_reports_no_tables_marks_no_table(
     assert report.table_gaps == TableGaps()
 
 
+NOT_UTF8 = b"summary: \xff\xfe broken\nreads: hidden_table\n"
+
+
+def test_a_file_that_could_not_be_read_at_all_says_the_table_list_may_be_short(
+    tmp_path: Path, with_test_adapters: None
+) -> None:
+    """A file whose adapter reports tables, but which could not be read at all, may be the
+    only place a table is mentioned. It is counted on its own, beside the statements: it
+    is not one of the files with unreadable statements, and is not named there."""
+    write_repo(tmp_path, {"api/orders_list.flow": ORDERS_FLOW})
+    (tmp_path / "api" / "broken.flow").write_bytes(NOT_UTF8)
+    report = build_report(load_config(tmp_path))
+
+    assert report.file("api/broken.flow").status is Status.UNKNOWN
+    assert report.table_gaps.files == ()
+    assert report.table_gaps.unresolved_count == 0
+    assert report.table_gaps.unknown_count == 1
+    assert "1 file that may read or write tables could not be read" in report.table_gaps.note
+    assert "may be incomplete" in report.table_gaps.note
+    assert all(table.unresolved_in == () for table in report.tables)
+
+
+def test_unreadable_statements_and_unreadable_files_are_counted_apart(
+    tmp_path: Path, with_test_adapters: None
+) -> None:
+    config = sample_repo(tmp_path)
+    (tmp_path / "api" / "broken.flow").write_bytes(NOT_UTF8)
+    report = build_report(config)
+
+    assert report.table_gaps.files == ("api/orders_export.flow",)
+    assert report.table_gaps.unresolved_count == 1
+    assert report.table_gaps.unknown_count == 1
+    assert report.table_gaps.note.startswith(
+        "1 statement in 1 file could not be read and "
+        "1 file that may read or write tables could not be read at all"
+    )
+
+
+def test_a_file_that_reports_no_tables_and_could_not_be_read_marks_nothing(
+    tmp_path: Path, with_test_adapters: None
+) -> None:
+    """The note adapter never reports a table, so its unreadable file hides none."""
+    write_repo(tmp_path, {"api/orders_list.flow": ORDERS_FLOW})
+    (tmp_path / "docs").mkdir()
+    (tmp_path / "docs" / "broken.note").write_bytes(NOT_UTF8)
+    report = build_report(load_config(tmp_path))
+
+    assert report.file("docs/broken.note").status is Status.UNKNOWN
+    assert report.table_gaps == TableGaps()
+    assert report.table_gaps.note == ""
+
+
 def test_schema_snapshot_tables_appear_even_with_no_reference(
     tmp_path: Path, with_test_adapters: None
 ) -> None:
@@ -416,6 +470,165 @@ def test_missing_schema_snapshot_is_an_error(tmp_path: Path, with_test_adapters:
     )
     with pytest.raises(ConfigError, match="schema_snapshot not found"):
         build_report(load_config(tmp_path))
+
+
+@pytest.mark.parametrize(
+    "stored",
+    [
+        '{"tables": [{"name": "orders"}]}'.encode("utf-16"),
+        b"[" * 100_000 + b"]" * 100_000,
+    ],
+    ids=["utf-16", "nested-too-deep"],
+)
+def test_an_unreadable_schema_snapshot_is_a_config_error(
+    tmp_path: Path, with_test_adapters: None, stored: bytes
+) -> None:
+    """A snapshot a Windows shell saved as UTF-16, or one nested past what the JSON
+    reader can follow, is the repository's mistake to fix: a ConfigError that names it,
+    not a traceback."""
+    write_repo(
+        tmp_path,
+        {
+            ".omitnix.yaml": CONFIG_YAML + "schema_snapshot: schema.json\n",
+            "api/orders_list.flow": ORDERS_FLOW,
+        },
+    )
+    (tmp_path / "schema.json").write_bytes(stored)
+    with pytest.raises(ConfigError, match="schema_snapshot could not be read"):
+        build_report(load_config(tmp_path))
+
+
+SNAPSHOT_JSON = '{"tables": [{"name": "orders"}, {"name": "audit_log"}]}'
+
+
+def _snapshot_repo(root: Path, snapshot: str) -> None:
+    write_repo(
+        root,
+        {
+            ".omitnix.yaml": CONFIG_YAML + f"schema_snapshot: {snapshot}\n",
+            "api/orders_list.flow": ORDERS_FLOW,
+        },
+    )
+
+
+def _symlink(link: Path, target: str | Path, *, directory: bool = False) -> None:
+    link.parent.mkdir(parents=True, exist_ok=True)
+    try:
+        os.symlink(target, link, target_is_directory=directory)
+    except (OSError, NotImplementedError):
+        pytest.skip("symbolic links are not available here")
+
+
+def _no_access_to(monkeypatch: pytest.MonkeyPatch, marker: str) -> None:
+    """Fail the test if anything stats, resolves or opens a path containing ``marker``.
+
+    Following a link is what makes the connection to a network share, so it is the
+    following itself that must not happen -- not only the read that comes after it.
+    """
+    real_stat, real_open = os.stat, Path.open
+    real_realpath = os.path.realpath
+
+    def guard(path: object) -> None:
+        if marker in os.fspath(path).replace("\\", "/"):  # type: ignore[arg-type]
+            raise AssertionError(f"accessed {path}")
+
+    def stat(path, *args, **kwargs):  # type: ignore[no-untyped-def]
+        guard(path)
+        return real_stat(path, *args, **kwargs)
+
+    def realpath(path, *args, **kwargs):  # type: ignore[no-untyped-def]
+        guard(path)
+        return real_realpath(path, *args, **kwargs)
+
+    def open_(self, *args, **kwargs):  # type: ignore[no-untyped-def]
+        guard(self)
+        return real_open(self, *args, **kwargs)
+
+    monkeypatch.setattr(os, "stat", stat)
+    monkeypatch.setattr(os.path, "realpath", realpath)
+    monkeypatch.setattr(Path, "open", open_)
+
+
+def test_a_snapshot_link_leaving_the_repository_is_refused(
+    tmp_path: Path, with_test_adapters: None
+) -> None:
+    root = tmp_path / "repo"
+    outside = tmp_path / "elsewhere" / "schema.json"
+    outside.parent.mkdir(parents=True)
+    outside.write_text(SNAPSHOT_JSON, encoding="utf-8")
+    _snapshot_repo(root, "schema.json")
+    _symlink(root / "schema.json", outside)
+
+    with pytest.raises(ConfigError, match="outside the repository"):
+        build_report(load_config(root))
+
+
+def test_a_snapshot_link_with_a_relative_target_leaving_the_repository_is_refused(
+    tmp_path: Path, with_test_adapters: None
+) -> None:
+    root = tmp_path / "repo"
+    outside = tmp_path / "elsewhere" / "schema.json"
+    outside.parent.mkdir(parents=True)
+    outside.write_text(SNAPSHOT_JSON, encoding="utf-8")
+    _snapshot_repo(root, "db/schema.json")
+    _symlink(root / "db", Path("..") / "elsewhere", directory=True)
+
+    with pytest.raises(ConfigError, match="outside the repository"):
+        build_report(load_config(root))
+
+
+def test_a_snapshot_link_to_a_network_path_is_refused_without_following_it(
+    tmp_path: Path, with_test_adapters: None, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    root = tmp_path / "repo"
+    _snapshot_repo(root, "schema.json")
+    _symlink(root / "schema.json", "//files.example.invalid/share/schema.json")
+    config = load_config(root)
+    _no_access_to(monkeypatch, "files.example.invalid")
+
+    with pytest.raises(ConfigError, match="outside the repository"):
+        build_report(config)
+
+
+@pytest.mark.skipif(os.name != "nt", reason="directory junctions are a Windows feature")
+def test_a_snapshot_behind_a_junction_leaving_the_repository_is_refused(
+    tmp_path: Path, with_test_adapters: None
+) -> None:
+    import _winapi  # type: ignore[import-not-found]
+
+    root = tmp_path / "repo"
+    outside = tmp_path / "elsewhere"
+    outside.mkdir()
+    (outside / "schema.json").write_text(SNAPSHOT_JSON, encoding="utf-8")
+    _snapshot_repo(root, "db/schema.json")
+    _winapi.CreateJunction(str(outside), str(root / "db"))
+
+    with pytest.raises(ConfigError, match="outside the repository"):
+        build_report(load_config(root))
+
+
+def test_a_snapshot_link_that_stays_inside_the_repository_is_read(
+    tmp_path: Path, with_test_adapters: None
+) -> None:
+    root = tmp_path / "repo"
+    _snapshot_repo(root, "schema.json")
+    (root / "db").mkdir()
+    (root / "db" / "schema.json").write_text(SNAPSHOT_JSON, encoding="utf-8")
+    _symlink(root / "schema.json", Path("db") / "schema.json")
+
+    report = build_report(load_config(root))
+    assert {"orders", "audit_log"} <= {table.name for table in report.tables}
+
+
+def test_a_snapshot_that_is_a_directory_is_not_found(
+    tmp_path: Path, with_test_adapters: None
+) -> None:
+    root = tmp_path / "repo"
+    _snapshot_repo(root, "db")
+    (root / "db").mkdir()
+
+    with pytest.raises(ConfigError, match="schema_snapshot not found"):
+        build_report(load_config(root))
 
 
 def test_partial_run_covers_only_the_given_files(tmp_path: Path, with_test_adapters: None) -> None:
@@ -474,6 +687,41 @@ def test_an_unclaimed_interpreter_keeps_the_file_unclaimed(
     assert report.unclaimed_extensions["(no extension)"] == 1
 
 
+def test_an_env_option_that_takes_a_value_does_not_become_the_interpreter(
+    tmp_path: Path, with_test_adapters: None
+) -> None:
+    """``env -u NAME`` and ``env -C DIR`` take the next word. It is not the program."""
+    write_repo(
+        tmp_path,
+        {
+            "tools/unset": "#!/usr/bin/env -u HOME flowrun\nsummary: ran\n",
+            "tools/chdir": "#!/usr/bin/env -C /srv flowrun\nsummary: ran\n",
+        },
+    )
+    report = build_report(load_config(tmp_path))
+    assert report.file("tools/unset").adapter == "flow"
+    assert report.file("tools/chdir").adapter == "flow"
+
+
+def test_a_first_line_longer_than_the_probe_is_not_guessed_at(
+    tmp_path: Path, with_test_adapters: None
+) -> None:
+    """The probe reads 256 bytes. A name cut there is not the name the file asks for."""
+    write_repo(
+        tmp_path,
+        {"tools/long": "#!/usr/bin/env A=" + "x" * 300 + " flowrun\nsummary: ran\n"},
+    )
+    report = build_report(load_config(tmp_path))
+    record = report.file("tools/long")
+    assert record is not None
+    assert record.status is Status.UNCLAIMED
+    assert record.reason == (
+        "the first line is longer than 256 bytes, so the interpreter it names was not "
+        "read; no adapter claims '(no extension)'"
+    )
+    assert report.coverage.holds
+
+
 def test_an_extensionless_file_without_a_first_line_is_unclaimed_as_before(
     tmp_path: Path, with_test_adapters: None
 ) -> None:
@@ -506,3 +754,128 @@ def test_an_extension_still_decides_regardless_of_the_first_line(
 
     assert report.file("tools/run.note").adapter == "note"
     assert report.file("tools/run").adapter == "flow"
+
+
+def _link(link: Path, target: Path) -> None:
+    link.parent.mkdir(parents=True, exist_ok=True)
+    try:
+        link.symlink_to(target)
+    except (OSError, NotImplementedError) as exc:  # pragma: no cover - platform dependent
+        pytest.skip(f"symbolic links cannot be created here: {exc}")
+
+
+def test_a_link_leaving_the_repository_is_not_read(
+    tmp_path: Path, with_test_adapters: None
+) -> None:
+    """A committed link decides nothing about what this run opens.
+
+    The file it points at is outside the repository, so none of its content may reach
+    the index -- not even the one summary line an adapter would have picked out. The file
+    is still counted, by name, as one this run could not read.
+    """
+    repo = tmp_path / "repo"
+    outside = tmp_path / "elsewhere" / "private.flow"
+    outside.parent.mkdir(parents=True)
+    outside.write_text("summary: invented private line\n", encoding="utf-8")
+    write_repo(repo, {"api/orders_list.flow": ORDERS_FLOW})
+    _link(repo / "api" / "notes.flow", outside)
+
+    report = build_report(load_config(repo))
+    record = report.file("api/notes.flow")
+    assert record is not None
+    assert record.status is Status.UNKNOWN
+    assert record.reason == "path resolves outside the repository; not read"
+    assert "invented private line" not in render_json(report)
+    assert report.coverage.holds
+
+
+def test_an_extensionless_link_leaving_the_repository_is_not_even_probed(
+    tmp_path: Path, with_test_adapters: None
+) -> None:
+    """The first-line probe opens the file too, so it is held to the same rule."""
+    repo = tmp_path / "repo"
+    outside = tmp_path / "elsewhere" / "tool"
+    outside.parent.mkdir(parents=True)
+    outside.write_text(
+        "#!/usr/bin/env flowrun\nsummary: invented private line\n", encoding="utf-8"
+    )
+    write_repo(repo, {"LICENSE": "a fictional licence\n"})
+    _link(repo / "tools" / "deploy", outside)
+
+    report = build_report(load_config(repo))
+    record = report.file("tools/deploy")
+    assert record is not None
+    assert record.status is Status.UNCLAIMED
+    assert record.reason == (
+        "path resolves outside the repository; not read; "
+        "no adapter claims '(no extension)'"
+    )
+    assert "invented private line" not in render_json(report)
+    assert report.coverage.holds
+
+
+def test_a_link_to_a_file_the_run_excludes_is_not_read(
+    tmp_path: Path, with_test_adapters: None
+) -> None:
+    """Another name for an excluded file does not bring the file back in."""
+    repo = tmp_path / "repo"
+    write_repo(
+        repo,
+        {
+            "api/orders_list.flow": ORDERS_FLOW,
+            "vendor/library/hidden.flow": "summary: invented excluded line\n",
+        },
+    )
+    _link(repo / "api" / "alias.flow", repo / "vendor" / "library" / "hidden.flow")
+
+    report = build_report(load_config(repo))
+    record = report.file("api/alias.flow")
+    assert record is not None
+    assert record.status is Status.UNKNOWN
+    assert record.reason == "link points to a file this run does not cover; not read"
+    assert "invented excluded line" not in render_json(report)
+
+
+def test_a_link_to_a_file_the_run_covers_is_read_as_before(
+    tmp_path: Path, with_test_adapters: None
+) -> None:
+    repo = tmp_path / "repo"
+    write_repo(repo, {"api/orders_list.flow": ORDERS_FLOW})
+    _link(repo / "api" / "alias.flow", repo / "api" / "orders_list.flow")
+
+    report = build_report(load_config(repo))
+    alias = report.file("api/alias.flow")
+    original = report.file("api/orders_list.flow")
+    assert alias is not None and original is not None
+    assert alias.status is original.status
+    assert alias.fields == original.fields
+
+
+def test_a_path_that_is_not_a_regular_file_is_not_read(
+    tmp_path: Path, with_test_adapters: None
+) -> None:
+    """Checked with stat before any open, so nothing that is not a file gets opened."""
+    config = sample_repo(tmp_path)
+    (tmp_path / "api" / "odd.flow").mkdir()
+    adapter_set = build_adapter_set(config.adapters)
+
+    record = analyze_file("api/odd.flow", adapter_set, config)
+    assert record.status is Status.UNKNOWN
+    assert record.reason == "not a regular file; not read"
+
+
+@pytest.mark.skipif(not hasattr(os, "mkfifo"), reason="named pipes need os.mkfifo")
+def test_a_named_pipe_does_not_stop_the_run(tmp_path: Path, with_test_adapters: None) -> None:
+    """Opening a pipe nobody writes to waits forever; the run must not open it."""
+    config = sample_repo(tmp_path)
+    os.mkfifo(tmp_path / "api" / "pipe.flow")
+    os.mkfifo(tmp_path / "tools-pipe")
+
+    report = build_report(config)
+    claimed = report.file("api/pipe.flow")
+    bare = report.file("tools-pipe")
+    assert claimed is not None and bare is not None
+    assert claimed.status is Status.UNKNOWN
+    assert claimed.reason == "not a regular file; not read"
+    assert bare.status is Status.UNCLAIMED
+    assert (bare.reason or "").startswith("not a regular file; not read")

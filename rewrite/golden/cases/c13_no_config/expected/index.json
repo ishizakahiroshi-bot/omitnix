@@ -3,7 +3,7 @@
   "generated": {
     "commit": "67272cc500afd038c4de1cf2e1a5884d91566405",
     "dirty": false,
-    "tool": "omitnix 0.1.3",
+    "tool": "omitnix 0.1.4",
     "partial": false,
     "adapters": [
       {
@@ -864,6 +864,7 @@
       "src/summary.php"
     ],
     "unresolved_count": 12,
-    "note": "12 statements in 8 files could not be read, so the table list may be incomplete: a table mentioned only there is missing from it entirely, and a table that is listed may be touched in more places than it names."
+    "unknown_count": 2,
+    "note": "12 statements in 8 files could not be read and 2 files that may read or write tables could not be read at all, so the table list may be incomplete: a table mentioned only there is missing from it entirely, and a table that is listed may be touched in more places than it names."
   }
 }
