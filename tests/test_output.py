@@ -52,8 +52,8 @@ def test_schema_snapshot_may_not_name_a_network_path(tmp_path: Path, value: str)
     "value",
     [
         "/etc/schema.json",
-        "C:/Users/someone/schema.json",
-        r"C:\Users\someone\schema.json",
+        "C:/data/schema.json",
+        r"C:\data\schema.json",
         "C:schema.json",
         r"\Users\someone\schema.json",
         "../schemas/schema.json",
