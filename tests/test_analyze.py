@@ -494,7 +494,12 @@ def test_an_unreadable_schema_snapshot_is_a_config_error(
         },
     )
     (tmp_path / "schema.json").write_bytes(stored)
-    with pytest.raises(ConfigError, match="schema_snapshot could not be read"):
+    # How deep the JSON reader can follow depends on the platform: Python 3.14 on Linux
+    # reads the nested case to the end, and the document is then refused for its shape
+    # instead. Either way it is a ConfigError that names the setting.
+    with pytest.raises(
+        ConfigError, match=r"schema_snapshot (could not be read|has no 'tables' array)"
+    ):
         build_report(load_config(tmp_path))
 
 
