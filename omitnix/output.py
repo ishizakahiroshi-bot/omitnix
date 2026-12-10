@@ -27,7 +27,12 @@ def write_document(path: Path, text: str, *, root: Path | None = None) -> None:
         resolved_dir = directory.resolve()
         if resolved_dir != resolved_root and resolved_root not in resolved_dir.parents:
             raise OmitnixError(f"{path}: output directory is outside {root}")
-    directory.mkdir(parents=True, exist_ok=True)
+    try:
+        directory.mkdir(parents=True, exist_ok=True)
+    except OSError as exc:
+        raise OmitnixError(
+            f"{directory}: could not create the output directory: {exc.strerror or exc}"
+        ) from exc
     if root is not None:
         # Checked again after mkdir: creating the directories can itself follow a link.
         resolved_dir = directory.resolve()
@@ -38,7 +43,12 @@ def write_document(path: Path, text: str, *, root: Path | None = None) -> None:
     if path.exists() and not path.is_file():
         raise OmitnixError(f"{path}: output path is not a regular file")
 
-    fd, temporary = tempfile.mkstemp(dir=directory, prefix=f".{path.name}.", suffix=".tmp")
+    try:
+        fd, temporary = tempfile.mkstemp(
+            dir=directory, prefix=f".{path.name}.", suffix=".tmp"
+        )
+    except OSError as exc:
+        raise OmitnixError(f"{path}: could not be written: {exc.strerror or exc}") from exc
     try:
         # newline="\n" on purpose: these documents are meant to be committed, and the
         # platform that happened to run the tool must not show up as a whole-file diff.
@@ -51,9 +61,13 @@ def write_document(path: Path, text: str, *, root: Path | None = None) -> None:
         ) as handle:
             handle.write(text)
         os.replace(temporary, path)
-    except BaseException:
+    except BaseException as exc:
         try:
             os.unlink(temporary)
         except OSError:
             pass
+        if isinstance(exc, OSError):
+            raise OmitnixError(
+                f"{path}: could not be written: {exc.strerror or exc}"
+            ) from exc
         raise

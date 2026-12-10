@@ -16,13 +16,13 @@ import re
 
 from ..model import Capability
 from ._extract import (
-    SYNTAX_ERROR_REASON,
     Findings,
     StringShape,
     apply,
     check_against_schema,
     harvest_sql,
     summary_from_leading_comments,
+    syntax_error_reason,
 )
 from ._treesitter import GrammarUnavailable, load_grammar, text_of
 from .base import Adapter, AnalysisRequest, AnalysisResult
@@ -93,7 +93,7 @@ class GoAdapter(Adapter):
 
         parsed = grammar.parse(request.text.encode("utf-8"))
         if parsed.has_error:
-            return AnalysisResult.unknown(SYNTAX_ERROR_REASON)
+            return AnalysisResult.unknown(syntax_error_reason(parsed))
 
         findings = Findings()
         harvest_sql(parsed, SHAPE, findings)

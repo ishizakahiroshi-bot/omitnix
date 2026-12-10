@@ -15,6 +15,11 @@
 (call function: (identifier) @call.name)
 (call function: (attribute attribute: (identifier) @call.name))
 
+; A decorator written without parentheses is applied all the same: `@login_required` runs
+; the check exactly as `@login_required()` does, and is the usual spelling of one.
+(decorator (identifier) @call.name)
+(decorator (attribute attribute: (identifier) @call.name))
+
 ; ---------------------------------------------------------------------------
 ; sql.* -- candidate SQL.
 ;

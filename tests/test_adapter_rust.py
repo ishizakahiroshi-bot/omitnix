@@ -6,6 +6,7 @@ rest of this repository already uses.
 
 from __future__ import annotations
 
+import re
 import shutil
 from pathlib import Path
 
@@ -272,3 +273,9 @@ def test_a_rust_file_that_makes_the_calls_passes_the_gate(rust_repo: Path) -> No
     report = build_report(config, files=["src/orders_list.rs"])
     gate = run_gate(report, config)
     assert gate.passed, [finding.line() for finding in gate.findings]
+
+
+def test_a_syntax_error_names_where_it_starts() -> None:
+    reason = analyze("broken.rs").unknown_reason
+    assert reason is not None
+    assert re.search(r"syntax error at line \d+, column \d+, so the file", reason), reason

@@ -20,7 +20,6 @@ from typing import Any
 
 from ..model import Capability
 from ._extract import (
-    SYNTAX_ERROR_REASON,
     Findings,
     StringShape,
     apply,
@@ -29,6 +28,7 @@ from ._extract import (
     harvest_sql,
     operator_of,
     summary_from_leading_comments,
+    syntax_error_reason,
     value_of,
 )
 from ._sql import FORMAT_SPEC
@@ -44,7 +44,14 @@ GRAMMAR_SYMBOL = "language"
 #: Percent conversions *and* ``str.format`` fields. Both have to be substituted for the
 #: surrounding statement to reach sqlglot at all -- ``WHERE id = {}`` is not SQL -- but
 #: substituting them says nothing about whether the statement was assembled.
-_PYTHON_TEMPLATE = re.compile(FORMAT_SPEC.pattern + r"|\{[A-Za-z0-9_.\[\]]{0,40}\}")
+#: ``%(name)s`` is the same conversion with a mapping key, and the DB-API ``pyformat``
+#: parameter marker: ``execute("... WHERE id = %(id)s", {"id": id})``.
+_PYTHON_TEMPLATE = re.compile(
+    r"%\([A-Za-z0-9_]{1,40}\)[-+ 0#]*+[\d.]*+[bcdeEfFgGosuxXr]"
+    + "|"
+    + FORMAT_SPEC.pattern
+    + r"|\{[A-Za-z0-9_.\[\]]{0,40}\}"
+)
 
 SHAPE = StringShape(
     content=frozenset({"string_content", "escape_sequence"}),
@@ -160,7 +167,7 @@ class PythonAdapter(Adapter):
 
         parsed = grammar.parse(request.text.encode("utf-8"))
         if parsed.has_error:
-            return AnalysisResult.unknown(SYNTAX_ERROR_REASON)
+            return AnalysisResult.unknown(syntax_error_reason(parsed))
 
         findings = Findings()
         harvest_sql(parsed, SHAPE, findings, templated=_is_templated)

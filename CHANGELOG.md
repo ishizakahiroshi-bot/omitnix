@@ -77,6 +77,25 @@ and the project follows [semantic versioning](https://semver.org/spec/v2.0.0.htm
 
 ### Fixed
 
+- `--root` naming a path that does not exist, or a file, is now a usage
+  error (exit 2). It used to create the directory, index it as empty and
+  exit 0, so a mistyped path looked like a clean run; a file ended in a
+  traceback with exit 1, the code that means "a file was unknown". An index
+  that cannot be written is reported the same way instead of as a traceback.
+- An `exclude` pattern that names a directory (`gen`) now excludes the files
+  under it however they were found. The directory walk (`--all-files`)
+  already skipped it, but the default run over git's tracked files, `--files`
+  and `--gate` kept them, so one configuration gave two file counts. A
+  committed `index.json` built on such a pattern loses those files when
+  regenerated.
+- python: a decorator written without parentheses (`@require_session`) is
+  now an observed authentication or authorization call, as
+  `@require_session()` already was.
+- python: a statement using the named parameter marker (`%(id)s`) is read.
+  It used to be reported `sql_unreadable` and its tables were lost; `%s`
+  was already read.
+- go, rust, python, html, tsjs: a syntax error now names the line and column
+  where it starts, as php already did.
 - `--gate` (and `--since`) on Windows with a non-UTF-8 code page: a
   repository under a folder with a non-ASCII name no longer passes with
   `checked 0 files`, and a new file with a non-ASCII name no longer stops

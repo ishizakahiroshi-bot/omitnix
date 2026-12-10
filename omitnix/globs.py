@@ -12,7 +12,7 @@ from __future__ import annotations
 import re
 from functools import lru_cache
 
-__all__ = ["glob_match", "matches_any", "normalize", "directory_is_pruned"]
+__all__ = ["glob_match", "is_excluded", "matches_any", "normalize", "directory_is_pruned"]
 
 
 def normalize(path: str) -> str:
@@ -97,3 +97,27 @@ def directory_is_pruned(exclude: tuple[str, ...], rel_dir: str) -> bool:
         if pattern.endswith("/**") and glob_match(pattern[:-3], rel_dir):
             return True
     return False
+
+
+@lru_cache(maxsize=4096)
+def _under_pruned_directory(exclude: tuple[str, ...], rel_dir: str) -> bool:
+    if not rel_dir:
+        return False
+    if directory_is_pruned(exclude, rel_dir):
+        return True
+    return _under_pruned_directory(exclude, rel_dir.rpartition("/")[0])
+
+
+def is_excluded(exclude: tuple[str, ...], path: str) -> bool:
+    """Whether ``exclude`` turns this file away, by its own name or by a directory above it.
+
+    The walk never descends into a directory :func:`directory_is_pruned` covers, so a
+    pattern naming a directory (``gen``) excludes everything under it there. A file list
+    that did not come from a walk -- git's tracked files, paths handed over by a hook --
+    has to reach the same answer, or the same configuration describes two different
+    repositories depending on how the files were found.
+    """
+    path = normalize(path)
+    return matches_any(exclude, path) or _under_pruned_directory(
+        exclude, path.rpartition("/")[0]
+    )

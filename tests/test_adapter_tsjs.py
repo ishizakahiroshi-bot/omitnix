@@ -6,6 +6,7 @@ rest of this repository already uses.
 
 from __future__ import annotations
 
+import re
 import shutil
 from pathlib import Path
 
@@ -243,3 +244,9 @@ def test_a_file_that_touches_no_table_is_analyzed_not_unresolved(tsjs_repo: Path
     record = build_report(load_config(tsjs_repo)).file("src/reindex.mjs")
     assert record.status is Status.ANALYZED
     assert record.fields[Capability.SCREEN_TO_API].state is FieldState.NONE_OBSERVED
+
+
+def test_a_syntax_error_names_where_it_starts() -> None:
+    reason = analyze("broken.js").unknown_reason
+    assert reason is not None
+    assert re.search(r"syntax error at line \d+, column \d+, so the file", reason), reason

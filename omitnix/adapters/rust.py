@@ -28,7 +28,6 @@ from typing import Any
 
 from ..model import Capability
 from ._extract import (
-    SYNTAX_ERROR_REASON,
     Findings,
     StringShape,
     absorb,
@@ -41,6 +40,7 @@ from ._extract import (
     sql_candidates,
     sql_text,
     summary_from_leading_comments,
+    syntax_error_reason,
     unread_candidates,
     value_of,
 )
@@ -366,7 +366,7 @@ class RustAdapter(Adapter):
 
         parsed = grammar.parse(request.text.encode("utf-8"))
         if parsed.has_error:
-            return AnalysisResult.unknown(SYNTAX_ERROR_REASON)
+            return AnalysisResult.unknown(syntax_error_reason(parsed))
 
         findings = Findings()
         _harvest(parsed, findings)

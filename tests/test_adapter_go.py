@@ -6,6 +6,7 @@ rest of this repository already uses.
 
 from __future__ import annotations
 
+import re
 import shutil
 from pathlib import Path
 
@@ -214,3 +215,9 @@ def test_the_screen_to_api_column_is_out_of_scope_not_empty(go_repo: Path) -> No
     record = build_report(load_config(go_repo)).file("src/reindex.go")
     assert record.status is Status.ANALYZED
     assert record.fields[Capability.SCREEN_TO_API].state is FieldState.OUT_OF_SCOPE
+
+
+def test_a_syntax_error_names_where_it_starts() -> None:
+    reason = analyze("broken.go").unknown_reason
+    assert reason is not None
+    assert re.search(r"syntax error at line \d+, column \d+, so the file", reason), reason

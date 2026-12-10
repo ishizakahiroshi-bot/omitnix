@@ -5,6 +5,7 @@ Every fixture under ``tests/fixtures/html`` is invented.
 
 from __future__ import annotations
 
+import re
 import shutil
 import time
 from pathlib import Path
@@ -279,3 +280,9 @@ def test_cost_grows_with_the_page_rather_than_with_its_square() -> None:
         f"doubling the page took {large / small:.1f} times as long "
         "(linear is about 2, quadratic about 4)"
     )
+
+
+def test_a_syntax_error_names_where_it_starts() -> None:
+    reason = analyze("stray_open_bracket.html").unknown_reason
+    assert reason is not None
+    assert re.search(r"syntax error at line \d+, column \d+, so the file", reason), reason

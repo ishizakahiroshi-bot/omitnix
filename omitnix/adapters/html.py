@@ -31,12 +31,12 @@ from typing import Any
 from ..model import Capability
 from ._extract import (
     DYNAMIC_ENDPOINT,
-    SYNTAX_ERROR_REASON,
     Findings,
     apply,
     first_description_line,
     looks_like_endpoint,
     summary_from_leading_comments,
+    syntax_error_reason,
 )
 from ._treesitter import GrammarUnavailable, Parsed, load_grammar, text_of
 from .base import Adapter, AnalysisRequest, AnalysisResult
@@ -261,7 +261,7 @@ class HtmlAdapter(Adapter):
         if parsed.has_error:
             found = _unescaped_text_lines(parsed)
             if found is None:
-                return AnalysisResult.unknown(SYNTAX_ERROR_REASON)
+                return AnalysisResult.unknown(syntax_error_reason(parsed))
             unescaped = found
 
         findings = Findings()

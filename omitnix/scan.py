@@ -14,7 +14,7 @@ from pathlib import Path
 
 from .config import Config
 from .gitmeta import tracked_files
-from .globs import directory_is_pruned, glob_match, matches_any, normalize
+from .globs import directory_is_pruned, glob_match, is_excluded, matches_any, normalize
 
 __all__ = [
     "effective_exclude",
@@ -37,7 +37,7 @@ def effective_exclude(config: Config) -> tuple[str, ...]:
 
 
 def _is_included(config: Config, exclude: tuple[str, ...], rel: str) -> bool:
-    return matches_any(config.include, rel) and not matches_any(exclude, rel)
+    return matches_any(config.include, rel) and not is_excluded(exclude, rel)
 
 
 @dataclass(frozen=True, slots=True)
@@ -148,7 +148,7 @@ def discover_repository_files(config: Config, *, tracked_only: bool = True) -> R
             absent = 0
             for raw in listed:
                 rel = normalize(raw)
-                if not (matches_any(config.include, rel) and not matches_any(exclude, rel)):
+                if not _is_included(config, exclude, rel):
                     excluded += 1
                     continue
                 if not (config.root / rel).is_file():

@@ -557,3 +557,61 @@ def test_all_files_cannot_be_combined_with_gate(tmp_path: Path) -> None:
     code, _, err = run(["--root", str(tmp_path), "--gate", "--all-files"])
     assert code == EXIT_ERROR
     assert "--all-files cannot be combined with --gate" in err
+
+
+# --- a root that cannot be indexed -------------------------------------------------
+
+
+def test_a_root_that_does_not_exist_is_an_error_and_is_not_created(tmp_path: Path) -> None:
+    """A mistyped --root used to be created, indexed as empty and reported as a clean run."""
+    missing = tmp_path / "typo"
+    code, out, err = run(["--root", str(missing)])
+    assert code == EXIT_ERROR
+    assert "no such directory" in err
+    assert out == ""
+    assert not missing.exists()
+
+
+def test_a_root_that_is_a_file_is_an_error(tmp_path: Path) -> None:
+    target = tmp_path / "notes.txt"
+    target.write_text("not a repository\n", encoding="utf-8")
+    code, _, err = run(["--root", str(target)])
+    assert code == EXIT_ERROR
+    assert "no such directory" in err
+
+
+def test_an_index_that_cannot_be_written_is_an_error_not_a_traceback(
+    tmp_path: Path, with_test_adapters: None, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """Exit code 1 means "a file was unknown"; a failed write must not borrow it."""
+    root = clean_repo(tmp_path)
+
+    def refuse(*args: object, **kwargs: object) -> None:
+        raise PermissionError(13, "Permission denied")
+
+    monkeypatch.setattr("omitnix.output.tempfile.mkstemp", refuse)
+    code, _, err = run(["--root", str(root)])
+    assert code == EXIT_ERROR
+    assert "could not be written" in err
+
+
+def test_a_bare_directory_name_excludes_the_same_files_however_they_are_found(
+    tmp_path: Path, with_test_adapters: None
+) -> None:
+    """``exclude: [gen]`` dropped ``gen/`` from a walk but kept it in git's file list."""
+    root = clean_repo(tmp_path)
+    write_repo(root, {"gen/made.flow": ORDERS_FLOW, "gen/deep/made.flow": ORDERS_FLOW})
+    config = root / ".omitnix.yaml"
+    config.write_text(
+        config.read_text(encoding="utf-8") + "exclude:\n  - gen\n", encoding="utf-8"
+    )
+    _git_commit(root)
+
+    def indexed(*flags: str) -> list[str]:
+        assert run(["--root", str(root), *flags])[0] == EXIT_OK
+        document = json.loads((root / ".omitnix" / "index.json").read_text(encoding="utf-8"))
+        return sorted(record["path"] for record in document["files"])
+
+    tracked = indexed()
+    assert tracked == indexed("--all-files")
+    assert not [path for path in tracked if path.startswith("gen/")]

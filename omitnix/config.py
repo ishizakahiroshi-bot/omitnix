@@ -241,6 +241,10 @@ def load_config(root: Path, config_path: Path | None = None) -> Config:
     many repositories without one being placed in each of them first.
     """
     root = root.resolve()
+    if not root.is_dir():
+        # Refused before anything is read or written: indexing a mistyped path would
+        # create it and report an empty repository as a clean run.
+        raise ConfigError(f"no such directory: {root}")
     if config_path is None:
         config_path = find_config_file(root)
     elif not config_path.is_file():

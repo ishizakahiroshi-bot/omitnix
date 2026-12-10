@@ -27,7 +27,6 @@ from typing import Any
 from ..model import Capability
 from ._extract import (
     DYNAMIC_ENDPOINT,
-    SYNTAX_ERROR_REASON,
     Findings,
     StringShape,
     apply,
@@ -36,6 +35,7 @@ from ._extract import (
     looks_like_endpoint,
     preview,
     summary_from_leading_comments,
+    syntax_error_reason,
     value_of,
 )
 from ._treesitter import GrammarUnavailable, Parsed, load_grammar, text_of
@@ -183,7 +183,7 @@ class TsJsAdapter(Adapter):
 
         parsed = grammar.parse(request.text.encode("utf-8"))
         if parsed.has_error:
-            return AnalysisResult.unknown(SYNTAX_ERROR_REASON)
+            return AnalysisResult.unknown(syntax_error_reason(parsed))
 
         findings = Findings()
         harvest_sql(parsed, SHAPE, findings)

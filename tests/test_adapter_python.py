@@ -7,6 +7,7 @@ fictional schema the rest of this repository already uses.
 
 from __future__ import annotations
 
+import re
 import shutil
 from pathlib import Path
 
@@ -293,3 +294,33 @@ def test_the_screen_to_api_column_is_out_of_scope_not_empty(python_repo: Path) -
     assert record.status is Status.ANALYZED
     assert record.fields[Capability.SCREEN_TO_API].state is FieldState.OUT_OF_SCOPE
     assert record.fields[Capability.AUTHORIZATION].state is FieldState.NONE_OBSERVED
+
+
+# --- decorators and named parameter markers ---------------------------------------
+
+
+def test_a_decorator_without_parentheses_is_an_observed_check() -> None:
+    """``@require_session`` runs the check just as ``@require_session()`` does."""
+    result = analyze("decorated.py")
+    assert values(result, Capability.AUTHENTICATION) == ["require_session"]
+    assert values(result, Capability.AUTHORIZATION) == ["apply_visibility_filter"]
+
+
+def test_a_named_parameter_marker_does_not_hide_the_statement() -> None:
+    """``%(id)s`` is the DB-API ``pyformat`` marker, bound by the driver like ``%s``."""
+    result = analyze("decorated.py")
+    assert "orders" in values(result, Capability.READS)
+    assert values(result, Capability.WRITES) == ["orders"]
+    assert "sql_unreadable" not in codes(result)
+
+
+def test_a_named_conversion_applied_with_percent_is_still_assembled() -> None:
+    result = analyze("decorated.py")
+    assert "audit_log" in values(result, Capability.READS)
+    assert DYNAMIC_SQL in codes(result)
+
+
+def test_a_syntax_error_names_where_it_starts() -> None:
+    reason = analyze("broken.py").unknown_reason
+    assert reason is not None
+    assert re.search(r"syntax error at line \d+, column \d+, so the file", reason), reason

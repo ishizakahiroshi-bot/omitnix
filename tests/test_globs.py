@@ -9,7 +9,7 @@ from __future__ import annotations
 
 import pytest
 
-from omitnix.globs import directory_is_pruned, glob_match, normalize
+from omitnix.globs import directory_is_pruned, glob_match, is_excluded, normalize
 
 
 @pytest.mark.parametrize(
@@ -51,3 +51,21 @@ def test_directory_is_not_pruned_when_only_direct_children_are_excluded() -> Non
     # 'build/*' excludes direct children only, so the subtree must still be walked --
     # pruning it would drop files silently, which is the one thing this tool forbids.
     assert not directory_is_pruned(("build/*",), "build")
+
+
+@pytest.mark.parametrize(
+    ("path", "expected"),
+    [
+        ("gen/a.flow", True),
+        ("gen/deep/b.flow", True),
+        ("api/gen/c.flow", False),
+        ("generated.flow", False),
+        ("vendor/lib/x.flow", True),
+        ("api/orders.flow", False),
+        ("root.log", True),
+        ("api/nested.log", False),
+    ],
+)
+def test_a_file_under_an_excluded_directory_is_excluded(path: str, expected: bool) -> None:
+    """The walk prunes a directory an exclude pattern names; a file list has to agree."""
+    assert is_excluded(("gen", "vendor/**", "*.log"), path) is expected

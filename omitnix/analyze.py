@@ -29,7 +29,7 @@ from .adapters.base import Adapter, AnalysisRequest, AnalysisResult
 from .config import Config, unconfigured_capabilities
 from .errors import AdapterContractError, CompletenessError
 from .gitmeta import commit_of, working_tree_is_dirty
-from .globs import matches_any, normalize
+from .globs import is_excluded, matches_any, normalize
 from .model import (
     CAPABILITY_KINDS,
     CAPABILITY_ORDER,
@@ -109,7 +109,7 @@ def _refusal(config: Config, rel: str, in_scope: frozenset[str] | None) -> str |
             covered = target_rel in in_scope
         else:
             exclude = effective_exclude(config)
-            covered = matches_any(config.include, target_rel) and not matches_any(
+            covered = matches_any(config.include, target_rel) and not is_excluded(
                 exclude, target_rel
             )
         if not covered:
